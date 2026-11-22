@@ -1,0 +1,9 @@
+{
+  "submission_id": "replace-with-your-submission-id",
+  "session_id": "session_from_result",
+  "checkpoint_id": "hook_from_result",
+  "action": "answer",
+  "answers": [
+    {"question_id": "q1", "answer_type": "manual", "text": "按实际业务填写，保留原话"}
+  ]
+}

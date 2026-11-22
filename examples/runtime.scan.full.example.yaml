@@ -1,0 +1,354 @@
+# 完整可选抽取配置；仅填写要覆盖的项即可。sample_size 默认 2000；显式 0 可关闭采样。
+# knowledge 中保留原工程所有配置，部分参数原代码尚未使用，详见 reports/semantic_extraction_migration_20261116.md。
+version: 1
+database:
+  source_id: business
+  dialect: sqlite
+  driver: sqlite3
+  path: ./demo.sqlite
+  connect_timeout_seconds: 10
+  statement_timeout_seconds: 30
+llm:
+  protocol: chat_completions
+  base_url: http://127.0.0.1:8000/v1
+  model: your-model
+  api_key_env: CODER_LLM_API_KEY
+  timeout_seconds: 120
+runtime:
+  workspace: ../.runtime/demo
+  language: chinese
+  mode: ordinary
+  coding_profile: general
+memory:
+  enabled: true
+  project_id: demo
+  actor_id: local-user
+  timezone: Asia/Shanghai
+data_access:
+  sampling_enabled: false
+  max_rows: 100
+  max_result_bytes: 1048576
+scan:
+  reader:
+    sample_size: 2000
+    max_sample_values: 100
+    varchar_distinct_count: 10
+    varchar_distinct_ratio: 0.1
+    max_distinct_values: 50
+  generator:
+    language: chinese
+    model_name: business
+    model_ai_name: 业务库
+    model_description: ''
+  knowledge:
+    ENUM_CONFIG:
+      max_unique_values: 20
+      max_unique_ratio: 0.05
+      enum_keywords:
+      - status
+      - type
+      - flag
+      - state
+      - category
+      - mode
+      - 状态
+      - 类型
+      - 标识
+      - 类别
+      - 模式
+      max_keyword_unique_values: 50
+      max_distinct_values: 50
+      person_name_keywords:
+      - owner
+      - user
+      - person
+      - employee
+      - staff
+      - customer
+      - client
+      - 负责人
+      - 用户
+      - 员工
+      - 客户
+      - 联系人
+      - 创建人
+      - 修改人
+      sample_size: 2000
+      long_text_length_threshold: 10
+      long_text_ratio_threshold: 0.6
+    DISPLAY_CONFIG:
+      long_text_types:
+      - longtext
+      - blob
+      - mediumtext
+      - longvarchar
+      varchar_threshold: 500
+      description_keywords:
+      - desc
+      - description
+      - content
+      - detail
+      - remark
+      - comment
+      - note
+      - 描述
+      - 详情
+      - 备注
+      - 说明
+      exclude_keywords:
+      - id
+      - ID
+      avg_length_threshold_with_keyword: 200
+      avg_length_threshold_unconditional: 500
+    FILTER_CONFIG:
+      cardinality_threshold: 0.1
+      filter_keywords:
+      - id
+      - code
+      - type
+      - status
+      - 'no'
+      - num
+      - 编号
+      - 类型
+      - 状态
+      - 号码
+      numeric_types:
+      - int
+      - bigint
+      - smallint
+      - tinyint
+      - decimal
+      - float
+      - double
+      - number
+    DATETIME_CONFIG:
+      datetime_types:
+      - date
+      - datetime
+      - timestamp
+      - time
+      datetime_keywords:
+      - date
+      - time
+      - at
+      - created
+      - updated
+      - modified
+      - 日期
+      - 时间
+      - 创建
+      - 更新
+      - 修改
+      preferred_keywords:
+      - signing
+      - order
+      - transaction
+      - create
+      - effective
+      - 签约
+      - 订单
+      - 交易
+      - 生效
+      - 开始
+      - 结束
+    SAMPLE_CONFIG:
+      default_sample_size: 1000
+      max_sample_size: 10000
+    CONSTRAINT_CONFIG:
+      primary_key: 10
+      foreign_key: 8
+      unique_key: 6
+      index: 4
+      no_index: 0
+    FILTER_DATA_TYPE_CONFIG:
+      type_scores:
+        status_code:
+          types:
+          - tinyint
+          - smallint
+          score: 4
+        id_class:
+          types:
+          - int
+          - bigint
+          score: 6
+        decimal:
+          types:
+          - decimal
+          - float
+          - double
+          - numeric
+          - real
+          score: 5
+        datetime:
+          types:
+          - date
+          - datetime
+          - timestamp
+          - time
+          score: 5
+        enum:
+          types:
+          - enum
+          - set
+          score: 5
+        boolean:
+          types:
+          - bit
+          - boolean
+          score: 4
+        short_string:
+          types:
+          - text
+          - char
+          - varchar
+          max_length: 100
+          score: 3
+        long_text:
+          types:
+          - longtext
+          - blob
+          - mediumtext
+          score: -3
+        other:
+          types:
+          - json
+          - geometry
+          score: -2
+      performance_coefficient:
+        numeric_datetime: 1.5
+        enum: 1.2
+        other: 1.0
+      implicit_numeric_penalty: -3
+      varchar_threshold: 500
+    CARDINALITY_CONFIG:
+      selectivity_thresholds:
+        high: 0.8
+        low: 0.1
+      cardinality_scores:
+        high: 12
+        medium_multiplier: 12
+        low_multiplier: 5
+      query_mode_coefficients:
+        exact_match:
+          keywords:
+          - id
+          - code
+          - 'no'
+          - key
+          coefficient: 1.2
+        category:
+          keywords:
+          - type
+          - status
+          - category
+          - class
+          coefficient: 0.8
+        range_query:
+          keywords:
+          - time
+          - date
+          - start
+          - end
+          coefficient: 0.7
+      detail_penalty_coefficient: 0.3
+      small_sample_threshold: 1000
+      small_sample_high_threshold: 0.5
+    FILTER_KEYWORD_CONFIG:
+      level1_filter:
+        keywords:
+        - id
+        - code
+        - 'no'
+        - key
+        score: 4
+      level2_filter:
+        keywords:
+        - name
+        - title
+        - type
+        - status
+        - flag
+        - time
+        - date
+        score: 3
+      level3_filter:
+        keywords:
+        - create
+        - created
+        - update
+        - updated
+        - modify
+        - modified
+        - is_
+        - has_
+        score: 2
+      detail:
+        keywords:
+        - desc
+        - description
+        - remark
+        - comment
+        - note
+        - content
+        - detail
+        score: -3
+      strong_detail:
+        keywords:
+        - text
+        - body
+        - html
+        - json
+        - xml
+        - intro
+        - summary
+        score: -4
+      synonyms:
+        status:
+        - state
+        - phase
+        - stage
+        name:
+        - title
+        - label
+        - caption
+        type:
+        - category
+        - class
+        - kind
+        code:
+        - num
+        - number
+      bonus_score: 1
+      score_limits:
+        max: 12
+        min: -12
+    NULL_PENALTY_CONFIG:
+      penalty_thresholds:
+      - min: 0.8
+        max: 1.0
+        penalty: -4
+      - min: 0.5
+        max: 0.8
+        penalty: -2
+      - min: 0.2
+        max: 0.5
+        penalty: -1
+      - min: 0.0
+        max: 0.2
+        penalty: 0
+      primary_key_penalty: -5
+      optional_keywords:
+      - optional
+      - description
+      - remark
+    FILTER_LENGTH_PENALTY_CONFIG:
+      penalty_per_100_chars: 1
+      max_penalty: 10
+    FILTER_THRESHOLD:
+      filter_threshold: 8
+      detail_conditions:
+        long_text_max_length: 500
+        detail_keyword_avg_length: 100
+        unconditional_avg_length: 500

@@ -1,0 +1,90 @@
+{
+  "method": "AST-isolated execution of the unmodified function and lookup helper with synthetic dictionary accessors; no AskSQL startup, database or LLM calls",
+  "result": {
+    "name": "sales",
+    "description": "合成审阅数据",
+    "ai_context": {
+      "ai_name": "订单"
+    },
+    "tables": {
+      "public.orders": {
+        "name": "public.orders",
+        "description": "订单事实",
+        "ai_context": {
+          "ai_name": "订单",
+          "weight": 3,
+          "synonyms": [
+            "订单",
+            "销售单"
+          ],
+          "default_datetime_field": "",
+          "note": "业务说明"
+        },
+        "fields": [
+          {
+            "name": "public.orders.amount",
+            "type": "NUMERIC",
+            "description": "销售金额",
+            "ai_context": {
+              "ai_name": "订单.金额",
+              "property": "dimension",
+              "ai_type": "enum",
+              "value_list": [
+                "ACTIVE",
+                "A"
+              ]
+            },
+            "num_format": {
+              "unit": "元"
+            }
+          }
+        ]
+      }
+    },
+    "relationships": {
+      "public.orders to public.users": {
+        "from": "public.orders",
+        "to": "public.users",
+        "from_columns": [
+          "userid",
+          "status"
+        ],
+        "to_columns": [
+          "id"
+        ],
+        "join_operator": "join"
+      }
+    },
+    "terms": [
+      {
+        "term": "净",
+        "synonym": "净收入"
+      },
+      {
+        "term": "总额",
+        "synonym": "金额"
+      }
+    ],
+    "rules": [
+      {
+        "name": "净销售额",
+        "description": "口径",
+        "definition": "实付减退款"
+      }
+    ]
+  },
+  "findings": {
+    "relationship_count_for_two_distinct_edges": 1,
+    "relationship_points_outside_subject": true,
+    "join_on_expression_missing": true,
+    "column_expression_missing": true,
+    "zero_num_decimal_missing": true,
+    "prefixed_business_knowledge_missing": true,
+    "lookup_values": [
+      "ACTIVE",
+      "A"
+    ],
+    "rule_scope_missing": true,
+    "missing_subject_returns_empty": true
+  }
+}

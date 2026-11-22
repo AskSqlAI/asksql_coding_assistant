@@ -1,0 +1,700 @@
+version: 0.0.1
+database_type: mysql
+semantic_model:
+  name: sales-mysql
+  description: ''
+  ai_context:
+    ai_name: ''
+  tables:
+    shopping_us.clients:
+      name: shopping_us.clients
+      ai_context:
+        ai_name: clients
+        weight: 3
+        synonyms: []
+        default_datetime_field: ''
+      fields:
+      - name: shopping_us.clients.client_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.clients.client_id
+          property: normal
+      - name: shopping_us.clients.name
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.clients.name
+          property: normal
+      - name: shopping_us.clients.gender
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.clients.gender
+          property: normal
+      - name: shopping_us.clients.age
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.clients.age
+          property: normal
+      - name: shopping_us.clients.membership
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.clients.membership
+          property: normal
+    shopping_us.products:
+      name: shopping_us.products
+      ai_context:
+        ai_name: products
+        weight: 3
+        synonyms: []
+        default_datetime_field: ''
+      fields:
+      - name: shopping_us.products.product_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.products.product_id
+          property: normal
+      - name: shopping_us.products.product_name
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products.product_name
+          property: normal
+      - name: shopping_us.products.unit
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products.unit
+          property: dimension
+          ai_type: enum
+          value_list:
+          - pint
+          - gallon
+          - whole
+          - bottle
+          - jar
+          - dozen
+          - block
+          - cup
+          - can
+          - tub
+          - pouch
+          - carton
+          - bag
+          - package
+          - box
+          - canister
+      - name: shopping_us.products.category
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products.category
+          property: normal
+      - name: shopping_us.products.cost
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.products.cost
+          property: normal
+      - name: shopping_us.products.stock_area
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products.stock_area
+          property: dimension
+          ai_type: enum
+          value_list:
+          - South Area - S1
+          - East Area - E2
+          - West Area
+          - North Area - N1
+          - South Area - S2
+          - North Area - N2
+          - North Area - N3
+          - East Area - E1
+    shopping_us.products_china:
+      name: shopping_us.products_china
+      ai_context:
+        ai_name: products_china
+        weight: 3
+        synonyms: []
+        default_datetime_field: ''
+      fields:
+      - name: shopping_us.products_china.product_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.products_china.product_id
+          property: normal
+      - name: shopping_us.products_china.product_name
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products_china.product_name
+          property: normal
+      - name: shopping_us.products_china.unit
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products_china.unit
+          property: dimension
+          ai_type: enum
+          value_list:
+          - pint
+          - gallon
+          - whole
+          - bottle
+          - jar
+          - dozen
+          - block
+          - cup
+          - can
+          - tub
+          - pouch
+          - carton
+          - bag
+          - package
+          - box
+          - canister
+      - name: shopping_us.products_china.product_category
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products_china.product_category
+          property: normal
+      - name: shopping_us.products_china.stock_area
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.products_china.stock_area
+          property: dimension
+          ai_type: enum
+          value_list:
+          - South Area - S1
+          - East Area - E2
+          - West Area
+          - North Area - N1
+          - South Area - S2
+          - North Area - N2
+          - North Area - N3
+          - East Area - E1
+    shopping_us.purchase:
+      name: shopping_us.purchase
+      ai_context:
+        ai_name: purchase
+        weight: 3
+        synonyms: []
+        default_datetime_field: shopping_us.purchase.purchase_date
+      fields:
+      - name: shopping_us.purchase.purchase_id
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.purchase.purchase_id
+          property: normal
+      - name: shopping_us.purchase.purchase_date
+        type: TIME
+        ai_context:
+          ai_name: shopping_us.purchase.purchase_date
+          property: normal
+      - name: shopping_us.purchase.product_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.purchase.product_id
+          property: normal
+      - name: shopping_us.purchase.supplier_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.purchase.supplier_id
+          property: normal
+      - name: shopping_us.purchase.unit_price
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.purchase.unit_price
+          property: normal
+      - name: shopping_us.purchase.qty
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.purchase.qty
+          property: normal
+      - name: shopping_us.purchase.total_price
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.purchase.total_price
+          property: normal
+      - name: shopping_us.purchase.payment_method
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.purchase.payment_method
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Credit Card
+          - Check
+          - Cash
+      - name: shopping_us.purchase.bad_product_qty
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.purchase.bad_product_qty
+          property: normal
+      - name: shopping_us.purchase.ontime_delivery_qty
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.purchase.ontime_delivery_qty
+          property: normal
+      - name: shopping_us.purchase.delivered_date
+        type: TIME
+        ai_context:
+          ai_name: shopping_us.purchase.delivered_date
+          property: normal
+    shopping_us.sale_orders:
+      name: shopping_us.sale_orders
+      ai_context:
+        ai_name: sale_orders
+        weight: 3
+        synonyms: []
+        default_datetime_field: shopping_us.sale_orders.order_date
+      fields:
+      - name: shopping_us.sale_orders.order_id
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.sale_orders.order_id
+          property: normal
+      - name: shopping_us.sale_orders.order_date
+        type: TIME
+        ai_context:
+          ai_name: shopping_us.sale_orders.order_date
+          property: normal
+      - name: shopping_us.sale_orders.product_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.product_id
+          property: normal
+      - name: shopping_us.sale_orders.sale_qty
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.sale_qty
+          property: normal
+      - name: shopping_us.sale_orders.unit_cost
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.unit_cost
+          property: normal
+      - name: shopping_us.sale_orders.unit_price
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.unit_price
+          property: normal
+      - name: shopping_us.sale_orders.discount_rate
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.discount_rate
+          property: normal
+      - name: shopping_us.sale_orders.total_price
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.total_price
+          property: normal
+      - name: shopping_us.sale_orders.client_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.client_id
+          property: normal
+      - name: shopping_us.sale_orders.city
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.sale_orders.city
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Columbus
+          - Denver
+          - Phoenix
+          - Fort Worth
+          - Houston
+          - Dallas
+          - Austin
+          - Seattle
+          - Los Angeles
+          - New York
+          - Indianapolis
+          - San Diego
+          - San Jose
+          - San Antonio
+          - Charlotte
+          - Philadelphia
+          - Jacksonville
+          - Chicago
+          - San Francisco
+      - name: shopping_us.sale_orders.membership
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.membership
+          property: normal
+      - name: shopping_us.sale_orders.sale_channel
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.sale_orders.sale_channel
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Shop
+          - Temu
+          - Groupon
+          - Amazon
+          - Walmart
+          - Third Party
+      - name: shopping_us.sale_orders.ship_date
+        type: TIME
+        ai_context:
+          ai_name: shopping_us.sale_orders.ship_date
+          property: normal
+      - name: shopping_us.sale_orders.tax
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.tax
+          property: normal
+      - name: shopping_us.sale_orders.status
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders.status
+          property: normal
+    shopping_us.sale_orders_bak:
+      name: shopping_us.sale_orders_bak
+      ai_context:
+        ai_name: sale_orders_bak
+        weight: 3
+        synonyms: []
+        default_datetime_field: shopping_us.sale_orders_bak.order_date
+      fields:
+      - name: shopping_us.sale_orders_bak.order_id
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.order_id
+          property: normal
+      - name: shopping_us.sale_orders_bak.order_date
+        type: TIME
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.order_date
+          property: normal
+      - name: shopping_us.sale_orders_bak.product_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.product_id
+          property: normal
+      - name: shopping_us.sale_orders_bak.sale_qty
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.sale_qty
+          property: normal
+      - name: shopping_us.sale_orders_bak.unit_cost
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.unit_cost
+          property: normal
+      - name: shopping_us.sale_orders_bak.unit_price
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.unit_price
+          property: normal
+      - name: shopping_us.sale_orders_bak.discount_rate
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.discount_rate
+          property: normal
+      - name: shopping_us.sale_orders_bak.total_price
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.total_price
+          property: normal
+      - name: shopping_us.sale_orders_bak.client_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.client_id
+          property: normal
+      - name: shopping_us.sale_orders_bak.city
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.city
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Columbus
+          - Denver
+          - Phoenix
+          - Fort Worth
+          - Houston
+          - Dallas
+          - Austin
+          - Seattle
+          - Los Angeles
+          - New York
+          - Indianapolis
+          - San Diego
+          - San Jose
+          - San Antonio
+          - Charlotte
+          - Philadelphia
+          - Jacksonville
+          - Chicago
+          - San Francisco
+      - name: shopping_us.sale_orders_bak.membership
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.membership
+          property: normal
+      - name: shopping_us.sale_orders_bak.sale_channel
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.sale_channel
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Shop
+          - Temu
+          - Groupon
+          - Amazon
+          - Walmart
+          - Third Party
+      - name: shopping_us.sale_orders_bak.ship_date
+        type: TIME
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.ship_date
+          property: normal
+      - name: shopping_us.sale_orders_bak.tax
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.tax
+          property: normal
+      - name: shopping_us.sale_orders_bak.status
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.sale_orders_bak.status
+          property: normal
+    shopping_us.suppliers:
+      name: shopping_us.suppliers
+      ai_context:
+        ai_name: suppliers
+        weight: 3
+        synonyms: []
+        default_datetime_field: ''
+      fields:
+      - name: shopping_us.suppliers.id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.suppliers.id
+          property: normal
+      - name: shopping_us.suppliers.name
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.suppliers.name
+          property: normal
+      - name: shopping_us.suppliers.city
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.suppliers.city
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Columbus
+          - Denver
+          - Phoenix
+          - Fort Worth
+          - Houston
+          - Dallas
+          - Austin
+          - Seattle
+          - Los Angeles
+          - New York
+          - Indianapolis
+          - San Diego
+          - San Jose
+          - San Antonio
+          - Charlotte
+          - Philadelphia
+          - Jacksonville
+          - Chicago
+          - San Francisco
+      - name: shopping_us.suppliers.state
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.suppliers.state
+          property: dimension
+          ai_type: enum
+          value_list:
+          - FL
+          - MI
+          - CO
+          - UT
+          - ND
+          - CT
+          - OR
+          - PA
+          - ME
+          - NY
+          - TN
+          - WI
+          - AZ
+          - TX
+          - SC
+          - MS
+          - OH
+          - MN
+          - NE
+          - ID
+          - AL
+          - VA
+          - MA
+          - CA
+          - MT
+          - OK
+          - NV
+          - LA
+          - KY
+          - DC
+          - WA
+          - MO
+          - IL
+          - WY
+          - NJ
+          - NM
+          - HI
+          - DE
+          - GA
+          - IN
+          - NH
+          - NC
+          - RI
+          - IA
+          - MD
+      - name: shopping_us.suppliers.contact
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.suppliers.contact
+          property: normal
+    shopping_us.suppliers_china:
+      name: shopping_us.suppliers_china
+      ai_context:
+        ai_name: suppliers_china
+        weight: 3
+        synonyms: []
+        default_datetime_field: ''
+      fields:
+      - name: shopping_us.suppliers_china.supplier_id
+        type: NUMBER
+        ai_context:
+          ai_name: shopping_us.suppliers_china.supplier_id
+          property: normal
+      - name: shopping_us.suppliers_china.name
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.suppliers_china.name
+          property: normal
+      - name: shopping_us.suppliers_china.city
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.suppliers_china.city
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Columbus
+          - Denver
+          - Phoenix
+          - Fort Worth
+          - Houston
+          - Dallas
+          - Austin
+          - Seattle
+          - Los Angeles
+          - New York
+          - Indianapolis
+          - San Diego
+          - San Jose
+          - San Antonio
+          - Charlotte
+          - Philadelphia
+          - Jacksonville
+          - Chicago
+          - San Francisco
+      - name: shopping_us.suppliers_china.contact
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.suppliers_china.contact
+          property: normal
+    shopping_us.us_cities:
+      name: shopping_us.us_cities
+      ai_context:
+        ai_name: us_cities
+        weight: 3
+        synonyms: []
+        default_datetime_field: ''
+      fields:
+      - name: shopping_us.us_cities.city
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.us_cities.city
+          property: dimension
+          ai_type: enum
+          value_list:
+          - Columbus
+          - Denver
+          - Phoenix
+          - Fort Worth
+          - Houston
+          - Dallas
+          - Austin
+          - Seattle
+          - Los Angeles
+          - New York
+          - Indianapolis
+          - San Diego
+          - San Jose
+          - San Antonio
+          - Charlotte
+          - Philadelphia
+          - Jacksonville
+          - Chicago
+          - San Francisco
+      - name: shopping_us.us_cities.state
+        type: TEXT
+        ai_context:
+          ai_name: shopping_us.us_cities.state
+          property: dimension
+          ai_type: enum
+          value_list:
+          - FL
+          - MI
+          - CO
+          - UT
+          - ND
+          - CT
+          - OR
+          - PA
+          - ME
+          - NY
+          - TN
+          - WI
+          - AZ
+          - TX
+          - SC
+          - MS
+          - OH
+          - MN
+          - NE
+          - ID
+          - AL
+          - VA
+          - MA
+          - CA
+          - MT
+          - OK
+          - NV
+          - LA
+          - KY
+          - DC
+          - WA
+          - MO
+          - IL
+          - WY
+          - NJ
+          - NM
+          - HI
+          - DE
+          - GA
+          - IN
+          - NH
+          - NC
+          - RI
+          - IA
+          - MD
+  relationships: {}
+  terms: []
+  rules: []
+  source_id: sales-mysql

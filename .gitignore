@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.runtime/
+*.sqlite*
+.env
+reports/verification_output/
+build/
+reports/dist/
+runtime.private.yaml

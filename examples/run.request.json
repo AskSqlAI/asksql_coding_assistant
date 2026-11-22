@@ -1,0 +1,6 @@
+{
+  "request_id": "replace-with-your-job-id",
+  "instruction": "统计订单总金额",
+  "semantic_file": "../../examples/semantic.example.yaml",
+  "output": {"sql_file": "records/output/orders.sql"}
+}

@@ -1,0 +1,24 @@
+version: "0.0.1"
+semantic_model:
+  name: demo
+  source_id: business
+  description: Example only; replace with your database scan
+  datasets:
+    - name: orders
+      source: main.orders
+      description: 订单
+      fields:
+        - name: id
+          type: INTEGER
+          primary_key: true
+          nullable: false
+          description: 订单编号
+        - name: amount
+          type: NUMERIC
+          nullable: true
+          description: 订单金额
+      primary_key: [id]
+  relationships: []
+  metrics: []
+  terms: []
+  rules: []

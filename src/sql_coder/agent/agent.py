@@ -1,0 +1,67 @@
+"""Coder-only extraction of SmartAgent's plan/tool/after-hook execution path.
+
+The source snapshot contains the full upstream loop. Reporting, Redis and
+before-tool analysis hooks are intentionally outside this standalone runtime.
+"""
+import asyncio
+from .step import Step
+from ..core.sql_coder_contracts import CoderError
+from .progress import AgentProgressError
+
+
+class SmartAgent:
+    def __init__(self, tools, max_steps, max_retries, *, planner, policy,
+                 hook_registry, hook_checkpoint_store, memory_manager):
+        self.tools = {tool.name: tool for tool in tools}
+        self.max_steps, self.max_retries = max_steps, max_retries
+        self.planner, self.policy = planner, policy
+        self.hook_registry, self.hook_checkpoint_store = hook_registry, hook_checkpoint_store
+        self.memory_manager = memory_manager
+        self.history = []
+        self.save_history = None
+
+    async def run(self, *, user_question, on_event=None, resume_from_hook=None, **context):
+        history = self.history
+        self.memory_manager.start_new_round(round_id=context.get("task_id", ""),
+                                           chat_id=context.get("chat_id", ""), user_question=user_question)
+        for index in range(self.max_steps):
+            step = await self.planner.plan_next_step(user_question, None, history, {},
+                                                     self.memory_manager, output_lang=context.get("output_lang"))
+            if step.action is None:
+                return {"completed": True, "final_answer": step.completion_message_md}
+            tool_name, args = step.action["tool"], step.action["args"]
+            if on_event:
+                await on_event("tool.started", {"tool_name": tool_name, "arguments": args})
+            guard = self.policy.progress_guard
+            observation = guard.before_action(step.action, self.policy.progress_state(), step.retry_count) if guard else None
+            if observation is None:
+                try:
+                    if step.retry_count > self.max_retries:
+                        raise AgentProgressError("Tool retry budget exhausted", code="TOOL_RETRY_LIMIT")
+                    self.policy.before_tool(tool_name, args)
+                    if tool_name not in self.tools:
+                        raise CoderError(f"Unknown tool: {tool_name}", code="UNKNOWN_TOOL")
+                    tool = self.tools[tool_name]
+                    observation = await tool.execute(**args)
+                except CoderError as error:
+                    # Original Coder domain decisions remain visible to its planner.
+                    # Transport, storage and programming exceptions are not converted.
+                    observation = {"status": "error", "code": error.code, "error": str(error), "params": error.params}
+            if guard:
+                observation = guard.observe(step.action, observation, self.policy.progress_state())
+            step.observation = observation
+            history.append(step)
+            if self.save_history:
+                self.save_history(history)
+            if on_event:
+                await on_event("tool.finished", {"tool_name": tool_name, "observation": observation})
+            hook = self.hook_registry.match_after(tool_name, args, observation, context)
+            if hook:
+                checkpoint = hook.build_after_checkpoint(tool_name, args, observation, context)
+                saved = await asyncio.to_thread(self.hook_checkpoint_store.create_pending,
+                                               checkpoint, hook.pending_artifact(observation))
+                await hook.after_persisted(saved, observation)
+                return {"hook_pending": True, "checkpoint": saved}
+            if self.policy.is_terminal_result(tool_name, observation):
+                return {"completed": True}
+        raise AgentProgressError("Agent step budget exhausted", code="AGENT_STEP_LIMIT")
