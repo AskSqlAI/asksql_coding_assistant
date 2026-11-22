@@ -1,0 +1,31 @@
+{
+  "name": "sql-coder-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "bridge": "python server/bridge.py --config ../runtime.private.yaml --port 8777"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.10.3",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/merge": "6.12.1",
+    "@codemirror/state": "6.6.0",
+    "@codemirror/view": "6.42.1",
+    "@vicons/ionicons5": "0.12.0",
+    "github-markdown-css": "5.9.0",
+    "markdown-it": "14.1.1",
+    "naive-ui": "2.40.3",
+    "sql-formatter": "15.4.11",
+    "vue": "3.5.12",
+    "vue-i18n": "9.14.5",
+    "vue-router": "4.4.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.1.4",
+    "vite": "5.4.10"
+  }
+}

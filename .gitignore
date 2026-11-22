@@ -9,3 +9,7 @@ reports/verification_output/
 build/
 reports/dist/
 runtime.private.yaml
+web/node_modules/
+web/dist/
+web/.vite/
+web/reports/

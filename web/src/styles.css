@@ -1,0 +1,9 @@
+/* 与参考项目一致的全局基线：字体、滚动条、Markdown 正文底色 */
+@import 'github-markdown-css/github-markdown-light.css';
+
+html { scrollbar-width: none; }
+* { scrollbar-width: thin; scrollbar-color: #DDDDDD transparent; }
+.markdown-body { background: transparent !important; }
+
+html, body, #app { height: 100%; margin: 0; }
+.app-shell { height: 100vh; box-sizing: border-box; overflow: hidden; }
