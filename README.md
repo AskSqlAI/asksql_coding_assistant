@@ -2,7 +2,7 @@
 
 A local SQL development agent: turn a natural-language request or an analytical question into readable SQL — **showing you the plan first, and asking about ambiguous definitions before it writes anything**. Every output becomes a version you can trace back.
 
-Chinese version: [README.md](README.md)
+Chinese version: [README.ch.md](README.ch.md)
 
 ## What it does
 

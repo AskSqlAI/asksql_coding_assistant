@@ -2,7 +2,7 @@
 
 本地运行的 SQL 开发 agent：把自然语言需求或分析问题变成可读的 SQL，并且**先给你看计划、需要时先问你口径**，每一次产出都落成可回溯的版本。
 
-English version: [README.en.md](README.en.md)
+English version: [README.md](README.md)
 
 ## 它做什么
 
