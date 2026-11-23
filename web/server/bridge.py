@@ -96,6 +96,7 @@ class Bridge:
             "dialect": session["binding"]["dialect"],
             "mode": session.get("mode", "ordinary"),
             "coding_profile": session.get("coding_profile", "general"),
+            "language": session.get("language"),
             "sql_version": sql_version,
             "sql": {"kind": "sql", "version": sql_version, "content": content},
             "messages": self.messages(session),
@@ -225,10 +226,12 @@ class Bridge:
         semantic = self.semantics.get(source_id)
         if not semantic:
             raise ValueError(f"数据库 {source_id} 没有对应的语义文件")
+        payload = {"semantic_file": semantic, "window_name": name,
+                   "mode": body.get("mode") or "ordinary", "coding_profile": "general"}
+        if body.get("language"):
+            payload["language"] = body["language"]
         with self.semantic_lock:
-            session = self.app.new_session({"semantic_file": semantic, "window_name": name,
-                                            "mode": body.get("mode") or "ordinary",
-                                            "coding_profile": "general", "language": "chinese"})
+            session = self.app.new_session(payload)
         return self.detail(session["window_id"])
 
     def save_sql(self, window_id, body):
@@ -374,6 +377,9 @@ class Bridge:
                     session["context"] = None
             if profile and profile != session.get("coding_profile"):
                 session["coding_profile"] = profile
+            language = body.get("language")
+            if language and language != session.get("language"):
+                session["language"] = language
             self.app.workspace.put("session", session["id"], session)
 
     def build_request(self, session, pending, body):

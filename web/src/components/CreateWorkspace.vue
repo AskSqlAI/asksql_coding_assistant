@@ -41,7 +41,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:show', 'created'])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const message = useMessage()
 const databases = ref([])
 const creating = ref(false)
@@ -63,7 +63,10 @@ const create = async () => {
   creating.value = true
   try {
     if (props.beforeCreate && !(await props.beforeCreate())) return
-    const detail = await request.post('/sql_coder/workspaces', { name: form.name.trim(), source_id: form.source_id })
+    const detail = await request.post('/sql_coder/workspaces', {
+      name: form.name.trim(), source_id: form.source_id,
+      language: locale.value === 'zh-CN' ? 'chinese' : 'english'
+    })
     message.success(t('sql_coder_create_success'))
     emit('update:show', false)
     emit('created', detail)

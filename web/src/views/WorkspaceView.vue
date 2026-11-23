@@ -115,7 +115,7 @@ import DebugResult from '@/components/DebugResult.vue'
 
 const route = useRoute()
 const router = useRouter()
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const message = useMessage()
 const current = ref(null)
 const editorSql = ref('')
@@ -328,7 +328,8 @@ const sendMessage = async (content, extra = {}) => {
     content,
     mode: extra.mode || mode.value,
     coding_profile: extra.coding_profile || codingProfile.value,
-    request_intent: extra.request_intent || 'auto'
+    request_intent: extra.request_intent || 'auto',
+    language: locale.value === 'zh-CN' ? 'chinese' : 'english'
   }
   if (extra.hook_action) body.hook_action = extra.hook_action === 'cancel'
     ? 'cancel_pending' : extra.hook_action

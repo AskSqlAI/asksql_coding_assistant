@@ -383,6 +383,7 @@ class CoderPlanner:
         # context.output_lang is set from the request in prepare_run and is authoritative;
         # `output_lang` mirrors it through SmartAgent for prompt consistency.
         language_name = target_language_name(output_lang or coder_lang(self.context))
+        other_language_name = "Chinese" if language_name == "English" else "English"
         allowed = self.policy.allowed_tools()
         system = (
             "You are a rigorous SQL DBA Coder decision planner inside SmartAgent. Choose ONE next action "
@@ -503,7 +504,14 @@ class CoderPlanner:
             system += DISTILL_MEMORY
             if self.context.resume_from_hook:
                 system += RESUME_MEMORY
-        system += f"\nWrite `summary`, clarification questions and every user-facing sentence in {language_name}."
+        system += (
+            f"\nLanguage: {language_name}. Every string the user reads must be written in {language_name}: "
+            f"summary, reply text, clarification question titles and descriptions, clarification option "
+            f"labels, and the plan goal. Never mix {other_language_name} into those strings, even when the "
+            f"schema, sample values, the user's own wording or earlier turns are in {other_language_name}. "
+            f"Keep SQL text, table names, column names, identifiers and values returned by the database "
+            f"verbatim; do not translate or transliterate them."
+        )
         payload = {
             "latest_instruction": self.context.instruction, "goal": self.context.goal,
             "mode": self.context.mode, "phase": self.context.phase,
