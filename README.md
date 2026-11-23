@@ -1,57 +1,57 @@
 # SQL Coder
 
-本地运行的 SQL 开发 agent：把自然语言需求或分析问题变成可读的 SQL，并且**先给你看计划、需要时先问你口径**，每一次产出都落成可回溯的版本。
+A local SQL development agent: turn a natural-language request or an analytical question into readable SQL — **showing you the plan first, and asking about ambiguous definitions before it writes anything**. Every output becomes a version you can trace back.
 
-English version: [README.en.md](README.en.md)
+Chinese version: [README.md](README.md)
 
-## 它做什么
+## What it does
 
-- **两种模式**：普通模式直接产出 SQL；规划模式先生成查询计划，人工确认后才按计划写 SQL。
-- **主动澄清**：遇到口径、时间窗口、字段归属不明确时，先提问（选项 + 推荐项 + 自由补充），答完再继续。
-- **版本化产出**：每次提交都是一个 `SQL vN`，可查历史、看差异、恢复任意历史版本、导出成文件。
-- **真实执行验证**：按整条 SQL、选区、CTE 或 UNION 分支分别执行，带行数上限、字节上限与超时；结果只读。
-- **业务记忆**：把口径、定义、查询约束按项目沉淀下来，跨会话复用；支持按时间回溯查看。
-- **语义抽取**：直连数据库读表结构与样本，生成语义 YAML，作为后续生成的上下文。
-- **事件流**：`--format jsonl` 输出结构化事件，仓库自带的 Web 界面就是这套事件的消费者。
+- **Two modes**: ordinary mode writes SQL directly; plan mode drafts a query plan that a human approves before any SQL is generated.
+- **Asks before guessing**: when the metric, time window or column ownership is unclear it asks (options with a recommendation, plus free-text), then continues.
+- **Versioned output**: every commit is a `SQL vN` — browse history, inspect the diff, restore any earlier version, export to a file.
+- **Real execution checks**: run the whole statement, a selection, a CTE or a UNION branch — read-only, with row/byte limits and a timeout.
+- **Business memory**: definitions, query constraints and metric rules persist per project and are reused across sessions; point-in-time views are supported.
+- **Semantic extraction**: read schemas and samples straight from the database and produce a semantic YAML used as generation context.
+- **Event stream**: `--format jsonl` emits structured events; the bundled web UI is just a consumer of that stream.
 
-没有我方服务依赖：模型是你在配置里指定的 Chat Completions 端点，数据库是你自己的库。
+No service dependency of ours: the model is the Chat Completions endpoint you configure, the database is yours.
 
-## 目录结构
+## Layout
 
 ```
-src/sql_coder/        CLI 与 Python SDK（共用一套核心）
-  cli.py              命令行入口（coder）
-  runtime.py          CoderApplication：会话、运行、版本、导出、调试
-  core/               planner / policy / 工具 / 历史 / 记忆钩子
-  agent/              智能体循环、事件、JSON 修复
-  extraction/         语义抽取
-web/                  Web 界面（Vue 3 + Naive UI + CodeMirror 6）
-  server/bridge.py    本地桥接：只调用上面的 SDK，不改后端
-  src/                前端源码
-examples/             配置与请求体示例
-reports/              设计文档、测试记录、自检脚本
-content/              运行时工作区（会话、版本、记忆、事件），可随时清空
+src/sql_coder/        CLI and Python SDK (one shared core)
+  cli.py              the `coder` command
+  runtime.py          CoderApplication: sessions, runs, versions, export, debug
+  core/               planner / policy / tools / history / memory hooks
+  agent/              agent loop, events, JSON repair
+  extraction/         semantic extraction
+web/                  web UI (Vue 3 + Naive UI + CodeMirror 6)
+  server/bridge.py    local bridge: calls the SDK above, never modifies it
+  src/                frontend source
+examples/             config and request-body examples
+reports/              design notes, test records, self-check scripts
+content/              runtime workspace (sessions, versions, memory, events); safe to wipe
 ```
 
-## 安装
+## Install
 
 ```bash
-# 用 uv（推荐）
-uv venv && uv pip install -e ".[mysql]"        # PostgreSQL 换成 ".[postgresql]"
+# uv (recommended)
+uv venv && uv pip install -e ".[mysql]"        # use ".[postgresql]" for PostgreSQL
 
-# 或 pip
+# or pip
 python -m venv .venv && .venv/Scripts/pip install -e ".[mysql]"
 ```
 
-安装后得到 `coder` 命令，也可用 `python -m sql_coder`。
+This installs the `coder` command; `python -m sql_coder` works too.
 
-## 配置
+## Configuration
 
-一份 YAML 描述数据库绑定、模型和运行参数，完整示例见 `examples/`：
+One YAML file describes database bindings, the model and runtime options — full examples live in `examples/`:
 
 ```yaml
 version: 1
-databases:                       # 可配多个库；source_id 是业务标识
+databases:                       # several databases allowed; source_id is the business id
   sales:
     dialect: mysql
     driver: pymysql
@@ -59,7 +59,7 @@ databases:                       # 可配多个库；source_id 是业务标识
     port: 3306
     database: shop
     username: reader
-    password_env: CODER_DB_PASSWORD   # 用环境变量，不写明文
+    password_env: CODER_DB_PASSWORD   # environment reference, no plaintext
 llm:
   protocol: chat_completions
   base_url: https://api.example.com/v1
@@ -67,72 +67,73 @@ llm:
   api_key_env: CODER_LLM_API_KEY
   timeout_seconds: 120
 runtime:
-  workspace: ./content            # 会话与产出的落盘位置
+  workspace: ./content            # where sessions and outputs live
   language: chinese               # chinese | english
   mode: ordinary                  # ordinary | plan
-  coding_profile: general         # general | sp（存储过程）
+  coding_profile: general         # general | sp (stored procedures)
 memory:
   enabled: true
   project_id: demo
   actor_id: local-user
   timezone: Asia/Shanghai
 data_access:
-  sampling_enabled: false         # 是否允许读取真实数据样本
+  sampling_enabled: false         # may the agent read real sample rows?
   max_rows: 100
 ```
 
-凭据优先用 `password_env` / `api_key_env` 引用环境变量。含明文的配置（如本地的 `runtime.private.yaml`）已在 `.gitignore` 中，不要提交。
+Prefer `password_env` / `api_key_env` references. Configs holding secrets (for example a local `runtime.private.yaml`) are already covered by `.gitignore` — keep them out of the repo.
 
-## 快速开始
+## Quick start
 
 ```bash
 export CODER_LLM_API_KEY=...  CODER_DB_PASSWORD=...
 
-# 1) 生成语义文件（读表结构，可带样本）
+# 1) produce a semantic file (reads schemas, optionally samples)
 coder scan --config coder.yaml --output semantic.yaml --database sales
 
-# 2) 新建窗口并提第一个问题（--window 是会话名，--semantic 决定用哪个库）
-coder run "统计每个客户的订单总额，取前 10 名" \
+# 2) open a window and ask the first question (--window is the session name,
+#    --semantic decides which database it binds to)
+coder run "Total order amount per customer, top 10" \
   --config coder.yaml --window orders --semantic semantic.yaml
 
-# 3) 看运行状态与事件
+# 3) inspect the run and its events
 coder status --config coder.yaml --session <session_id> --events
 
-# 4) 真实执行验证（整条 / 选区 / 指定 CTE）
+# 4) verify by really executing it (whole statement / selection / one CTE)
 coder debug --config coder.yaml --session <session_id> --main
 coder debug --config coder.yaml --session <session_id> --range "3:1-3:60"
 ```
 
-同一窗口可以继续追问，上下文和当前 SQL 版本会自动带上：
+Keep asking in the same window — context and the current SQL version come along:
 
 ```bash
-coder run "再加一个按城市的分组" --config coder.yaml --window orders
+coder run "Now group it by city" --config coder.yaml --window orders
 ```
 
-## 命令一览
+## Commands
 
-| 命令 | 用途 | 关键参数 |
+| Command | Purpose | Key options |
 |---|---|---|
-| `scan` | 生成语义 YAML | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--enrich`、`--overwrite` |
-| `run` | 新建窗口或继续提问 | `--window`（`--request` 时可不填）、`--semantic`、`--mode ordinary\|plan`、`--coding-profile general\|sp`、`--language`、`--request`、`--format` |
-| `chat` | 终端交互式多轮 | `--window`、`--semantic`；需要 TTY |
-| `resume` | 回答澄清 / 审核计划 / 继续中断的操作 | `--request`（JSON，见 `examples/resume.request.json`） |
-| `status` | 查看运行或会话状态 | `--run` / `--session`、`--events`、`--after-sequence`、`--limit` |
-| `cancel` | 取消正在运行的操作 | `--run` |
-| `debug` | 只读执行 SQL | `--sql-file` / `--session`、`--main` / `--range` / `--cte` / `--branch`、`--preview`、`--list-segments`、`--row-limit`、`--timeout-seconds` |
-| `history` | 列出或读取历史版本 | `--session`、`--kind sql\|plan`、`--version` |
-| `restore` | 恢复某个历史版本（作为新版本） | `--session`、`--kind`、`--version` |
-| `import` | 从文件导入 SQL 或语义 | `--session`、`--kind sql\|semantic`、`--input` |
-| `export` | 导出工作记录或产物 | `--record`（取 `history` 输出里的 id）/ `--artifact`、`--output`、`--overwrite`、`--newline lf\|crlf` |
-| `recover` | 崩溃后修复运行与记忆索引 | `--run` / `--memory-index` |
-| `memory show` | 查看业务记忆 | `--database`、`--type`、`--query`、`--history`、`--revision`、`--as-of` |
-| `memory forget` | 删除一条记忆 | `--id` / `--request` |
+| `scan` | produce a semantic YAML | `--output` (required), `--database`, `--schema`, `--table`, `--sample-rows`, `--enrich`, `--overwrite` |
+| `run` | open a window or ask again | `--window` (omit with `--request`), `--semantic`, `--mode ordinary\|plan`, `--coding-profile general\|sp`, `--language`, `--request`, `--format` |
+| `chat` | interactive multi-turn in a terminal | `--window`, `--semantic`; needs a TTY |
+| `resume` | answer a clarification, review a plan, continue an interrupted operation | `--request` (JSON, see `examples/resume.request.json`) |
+| `status` | run or session status | `--run` / `--session`, `--events`, `--after-sequence`, `--limit` |
+| `cancel` | cancel a running operation | `--run` |
+| `debug` | execute SQL read-only | `--sql-file` / `--session`, `--main` / `--range` / `--cte` / `--branch`, `--preview`, `--list-segments`, `--row-limit`, `--timeout-seconds` |
+| `history` | list or read versions | `--session`, `--kind sql\|plan`, `--version` |
+| `restore` | restore a version (as a new version) | `--session`, `--kind`, `--version` |
+| `import` | import SQL or semantics from a file | `--session`, `--kind sql\|semantic`, `--input` |
+| `export` | export a work record or artifact | `--record` (id from `history` output) / `--artifact`, `--output`, `--overwrite`, `--newline lf\|crlf` |
+| `recover` | repair runs and the memory index after a crash | `--run` / `--memory-index` |
+| `memory show` | inspect business memory | `--database`, `--type`, `--query`, `--history`, `--revision`, `--as-of` |
+| `memory forget` | delete one memory record | `--id` / `--request` |
 
-输出默认是 JSON；`--format jsonl` 会把事件逐行打到 stdout（`run` / `resume` / `scan` / `debug` / `recover` 支持）。
+Output is JSON by default; `--format jsonl` streams events to stdout (`run`, `resume`, `scan`, `debug`, `recover`).
 
-退出码：`0` 成功、`1` 运行失败、`2` 请求不合法、`3` 等待人工决定（检查点）、`4` 模型或数据库错误、`5` 部分完成或 I/O 错误、`130` 已取消。
+Exit codes: `0` success, `1` run failed, `2` invalid request, `3` waiting for a human decision (checkpoint), `4` model or database error, `5` partial or I/O error, `130` cancelled.
 
-## 事件流
+## Events
 
 ```json
 {"type":"run.started","payload":{"operation_id":"...","instruction":"..."}}
@@ -142,27 +143,19 @@ coder run "再加一个按城市的分组" --config coder.yaml --window orders
 {"type":"run.finished","payload":{"status":"pending","sql_version":1}}
 ```
 
-等待人工决定时 `run.finished.status` 为 `pending`，结果里带 `checkpoint`（`coder_clarification` 或 `coder_plan_review`）；用 `coder resume --request` 提交答案或审核意见后继续。
+When a human decision is required, `run.finished.status` is `pending` and the result carries a `checkpoint` (`coder_clarification` or `coder_plan_review`); submit the answer or review with `coder resume --request` and the run continues.
 
-## Web 界面
+## Web UI
 
-界面与 CLI 共用同一套 SDK：桥接进程只 import 现有模块（`sql_coder.runtime` / `config` / `store`），不修改后端代码与数据契约。
+The UI shares the same SDK: the bridge imports existing modules (`sql_coder.runtime`, `config`, `store`) and changes neither backend code nor data contracts.
 
 ```bash
 cd web
-pip install -e ..                 # 若还没装过可编辑包
-python server/bridge.py --config ../coder.yaml --port 8777   # 桥接
+pip install -e ..                 # only if the editable install is missing
+python server/bridge.py --config ../coder.yaml --port 8777   # bridge
 
-npm install && npm run dev        # 开发：http://127.0.0.1:5173（已代理 /ask）
-npm run build                     # 或者构建后由桥接直接托管：http://127.0.0.1:8777
+npm install && npm run dev        # dev: http://127.0.0.1:5173 (/ask is proxied)
+npm run build                     # or build and let the bridge serve it: http://127.0.0.1:8777
 ```
 
-界面能做的事：编辑/格式化 SQL、对话生成与修改、澄清卡片、计划审核、版本历史与恢复、只读执行结果表格、差异复核、会话列表与新建（“数据主题”对应配置里的数据库）。
-
-## 运行时数据
-
-`content/` 是工作区：`state/runtime.sqlite`（会话、运行、事件、版本索引）、`records/`（SQL 版本、调试证据文件）、`memory/`（按日期沉淀的记忆）。整个目录可以删除，代价是丢失历史会话；CLI 和界面会在下次运行时重建。
-
-## 测试与文档
-
-`reports/` 下按主题归档：迁移与实现记录、稳定性测试报告、修复方案、以及可直接运行的自检脚本（例如 `reports/json_decision_repair_check_20261122.py` 回放真实模型输出验证解析修复）。
+What the UI offers: edit and format SQL, generate or change it through chat, clarification cards, plan review, version history and restore, read-only result tables, diff review, session list and creation (the "subject" is a configured database).
