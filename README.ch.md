@@ -4,15 +4,15 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
 
-[**快速开始**](#快速开始) · [**命令参考**](#命令参考) · [**事件模型**](#事件模型) · [**Web 界面**](#web-界面) · [**常见问题**](#常见问题)
+**[快速开始](#快速开始)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[Web 界面](#web-界面)** · **[常见问题](#常见问题)**
 
 English version: [README.md](README.md)
 
----
+***
 
 **SQL Coder** 将自然语言需求或分析型问题转化为可读、可执行、可回溯的 SQL，并把查询计划、澄清答复与调试证据一并留存，使每一次产出均可追溯、可复现。命令行接口与 Python SDK 共用同一套核心，仓库另附一套经本地桥接对接该核心的 Web 界面，两者行为一致。
 
-> [!NOTE]
+> \[!NOTE]
 > 系统完全本地运行，不依赖第三方托管服务。除配置中声明的模型端点与数据库外，不产生其他出站请求。
 
 ## 为什么需要它
@@ -26,15 +26,15 @@ English version: [README.md](README.md)
 
 ## 能力对照
 
-| 能力 | 通用对话式助手 | 传统语义层 | **SQL Coder** |
-| --- | :---: | :---: | :---: |
-| 自动构建库结构与取值上下文 | 否 | 人工 | ✓ |
-| 生成并支持本地修订的 OSI 语义文件 | 否 | 部分 | ✓ |
-| 先规划、经人工审核后生成 | 否 | 否 | ✓ |
-| 口径歧义时主动澄清 | 偶发 | 否 | ✓ |
-| 只读分步调试（含 CTE 与 UNION 分支） | 否 | 否 | ✓ |
-| 口径记忆与时间点回溯 | 否 | 部分 | ✓ |
-| 不依赖托管服务 | 视厂商 | 视厂商 | ✓ |
+| 能力                       | 通用对话式助手 | 传统语义层 | **SQL Coder** |
+| ------------------------ | :-----: | :---: | :-----------: |
+| 自动构建库结构与取值上下文            |    否    |   人工  |       ✓       |
+| 生成并支持本地修订的 OSI 语义文件      |    否    |   部分  |       ✓       |
+| 先规划、经人工审核后生成             |    否    |   否   |       ✓       |
+| 口径歧义时主动澄清                |    偶发   |   否   |       ✓       |
+| 只读分步调试（含 CTE 与 UNION 分支） |    否    |   否   |       ✓       |
+| 口径记忆与时间点回溯               |    否    |   部分  |       ✓       |
+| 不依赖托管服务                  |   视厂商   |  视厂商  |       ✓       |
 
 ## 适用与不适用
 
@@ -110,7 +110,7 @@ data_access:
 
 声明多个数据库时，将 `database` 段替换为 `databases` 映射，键名须与各段的 `source_id` 一致。
 
-> [!IMPORTANT]
+> \[!IMPORTANT]
 > 凭据通过 `password_env` 与 `api_key_env` 从环境变量读取，变量缺失时命令直接失败。`.gitignore` 仅排除 `runtime.private.yaml`；自行创建的配置（如 `coder.yaml`）不会被自动忽略，若其中写入明文凭据，应自行补充忽略规则。
 
 ## 项目结构
@@ -134,22 +134,22 @@ content/              运行时工作区（会话、版本、记忆、事件）
 
 ## 命令参考
 
-| 命令 | 用途 | 主要参数 |
-| --- | --- | --- |
-| `scan` | 生成语义 YAML | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--overwrite` |
-| `run` | 建立窗口或继续提问 | `--window`（`--request` 时可省略）、`--semantic`、`--mode`、`--coding-profile`、`--language`、`--format` |
-| `chat` | 终端交互式多轮会话 | `--window`、`--semantic`；需 TTY |
-| `resume` | 提交澄清答复、审核计划、继续中断的操作 | `--request`（见 `examples/resume.request.json`） |
-| `status` | 查询运行或会话状态 | `--run` / `--session`、`--events`、`--after-sequence` |
-| `cancel` | 取消正在运行的操作 | `--run` |
-| `debug` | 只读执行 SQL | `--sql-file` / `--session`、`--main` / `--range` / `--cte` / `--branch`、`--row-limit`、`--timeout-seconds` |
-| `history` | 列举或读取历史版本 | `--session`、`--kind sql\|plan`、`--version` |
-| `restore` | 恢复历史版本（生成新版本） | `--session`、`--kind`、`--version` |
-| `import` | 从文件导入 SQL 或语义 | `--session`、`--kind`、`--input` |
-| `export` | 导出工作记录或产物 | `--record`（标识取自 `history`）/ `--artifact`、`--output` |
-| `recover` | 异常终止后修复运行与记忆索引 | `--run` / `--memory-index` |
-| `memory show` | 查看业务记忆 | `--database`、`--type`、`--query`、`--history`、`--as-of` |
-| `memory forget` | 删除单条记忆 | `--id` / `--request` |
+| 命令              | 用途                  | 主要参数                                                                                                     |
+| --------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `scan`          | 生成语义 YAML           | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--overwrite`                           |
+| `run`           | 建立窗口或继续提问           | `--window`（`--request` 时可省略）、`--semantic`、`--mode`、`--coding-profile`、`--language`、`--format`            |
+| `chat`          | 终端交互式多轮会话           | `--window`、`--semantic`；需 TTY                                                                            |
+| `resume`        | 提交澄清答复、审核计划、继续中断的操作 | `--request`（见 `examples/resume.request.json`）                                                            |
+| `status`        | 查询运行或会话状态           | `--run` / `--session`、`--events`、`--after-sequence`                                                      |
+| `cancel`        | 取消正在运行的操作           | `--run`                                                                                                  |
+| `debug`         | 只读执行 SQL            | `--sql-file` / `--session`、`--main` / `--range` / `--cte` / `--branch`、`--row-limit`、`--timeout-seconds` |
+| `history`       | 列举或读取历史版本           | `--session`、`--kind sql\|plan`、`--version`                                                               |
+| `restore`       | 恢复历史版本（生成新版本）       | `--session`、`--kind`、`--version`                                                                         |
+| `import`        | 从文件导入 SQL 或语义       | `--session`、`--kind`、`--input`                                                                           |
+| `export`        | 导出工作记录或产物           | `--record`（标识取自 `history`）/ `--artifact`、`--output`                                                      |
+| `recover`       | 异常终止后修复运行与记忆索引      | `--run` / `--memory-index`                                                                               |
+| `memory show`   | 查看业务记忆              | `--database`、`--type`、`--query`、`--history`、`--as-of`                                                    |
+| `memory forget` | 删除单条记忆              | `--id` / `--request`                                                                                     |
 
 输出默认为 JSON（`chat` 为纯文本）。`--format jsonl` 下，`run` 与 `resume` 逐行输出事件，其余支持该开关的命令只输出最终结果行。
 
@@ -195,13 +195,7 @@ cd web && npm run build                   # http://127.0.0.1:8777
 - **是否必须使用规划模式？** 不必。普通模式直接产出 SQL；规划模式适用于结构复杂或需事先确认口径的场景。
 - **多个数据库如何区分？** 以 `source_id` 区分，`databases` 的键名须与之一致；会话在创建时绑定其中之一，后续不跨库切换。
 
-## 文档
-
-- [稳定性测试报告](reports/stability_report_20261122.md)
-- [缺陷修复方案（解析与留痕）](reports/fix_plan_issues_1_4_20261122.md)
-- [前端交付记录](reports/web_frontend_delivery_20261122.md)
-- [实现状态](reports/implementation_status_20261116.md)
-- [自检脚本：决策解析回放](reports/json_decision_repair_check_20261122.py)
+<br />
 
 ## 开发与验证
 
@@ -214,9 +208,9 @@ cd web && python server/bridge.py --config ../coder.yaml --port 8777
 cd web && npm install && npm run dev
 ```
 
-| 路径 | 用途 |
-| --- | --- |
-| `src/sql_coder/cli.py` | 命令行定义与分发 |
-| `src/sql_coder/runtime.py` | 会话、运行、版本、导出、调试 |
-| `src/sql_coder/core/` | 规划、策略、工具、历史与记忆钩子 |
-| `web/server/bridge.py` | HTTP 桥接与事件转发 |
+| 路径                         | 用途               |
+| -------------------------- | ---------------- |
+| `src/sql_coder/cli.py`     | 命令行定义与分发         |
+| `src/sql_coder/runtime.py` | 会话、运行、版本、导出、调试   |
+| `src/sql_coder/core/`      | 规划、策略、工具、历史与记忆钩子 |
+| `web/server/bridge.py`     | HTTP 桥接与事件转发     |

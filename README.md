@@ -4,15 +4,15 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
 
-[**Quick start**](#quick-start) · [**Commands**](#commands) · [**Event model**](#event-model) · [**Web interface**](#web-interface) · [**FAQ**](#faq)
+**[Quick start](#quick-start)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[Web interface](#web-interface)** · **[FAQ](#faq)**
 
 Chinese version: [README.ch.md](README.ch.md)
 
----
+***
 
 **SQL Coder** turns a natural-language requirement or an analytical question into readable, executable and traceable SQL, retaining the query plan, the clarification exchange and the debug evidence so that every output can be traced and reproduced. The command-line interface and the Python SDK share a single core; the repository also provides a web interface that reaches that core through a local bridge and behaves identically.
 
-> [!NOTE]
+> \[!NOTE]
 > The system runs entirely locally and depends on no hosted service. Apart from the model endpoint and the database declared in configuration, it issues no outbound requests.
 
 ## Why it exists
@@ -26,15 +26,15 @@ General-purpose assistants fail on data tasks in three recurring ways: they re-e
 
 ## How it compares
 
-| Capability | General-purpose assistant | Traditional semantic layer | **SQL Coder** |
-| --- | :---: | :---: | :---: |
-| Builds schema and value context automatically | No | Manual | ✓ |
-| Generates an OSI semantic file, locally revisable | No | Partial | ✓ |
-| Plans first, generates after human review | No | No | ✓ |
-| Clarifies ambiguous definitions | Occasional | No | ✓ |
-| Read-only stepwise debug (CTEs, UNION branches) | No | No | ✓ |
-| Metric memory with point-in-time views | No | Partial | ✓ |
-| Independent of hosted services | Vendor-dependent | Vendor-dependent | ✓ |
+| Capability                                        | General-purpose assistant | Traditional semantic layer | **SQL Coder** |
+| ------------------------------------------------- | :-----------------------: | :------------------------: | :-----------: |
+| Builds schema and value context automatically     |             No            |           Manual           |       ✓       |
+| Generates an OSI semantic file, locally revisable |             No            |           Partial          |       ✓       |
+| Plans first, generates after human review         |             No            |             No             |       ✓       |
+| Clarifies ambiguous definitions                   |         Occasional        |             No             |       ✓       |
+| Read-only stepwise debug (CTEs, UNION branches)   |             No            |             No             |       ✓       |
+| Metric memory with point-in-time views            |             No            |           Partial          |       ✓       |
+| Independent of hosted services                    |      Vendor-dependent     |      Vendor-dependent      |       ✓       |
 
 ## When to use it
 
@@ -110,7 +110,7 @@ data_access:
 
 To declare several databases, replace the `database` section with a `databases` mapping whose keys equal each entry's `source_id`.
 
-> [!IMPORTANT]
+> \[!IMPORTANT]
 > Credentials are read from the environment through `password_env` and `api_key_env`; a missing variable makes the command fail. `.gitignore` excludes `runtime.private.yaml` only — a custom file such as `coder.yaml` is not ignored, so add an ignore rule if it ever holds plaintext credentials.
 
 ## Project layout
@@ -134,22 +134,22 @@ Version control covers `src/`, `web/src/`, `examples/`, `reports/` (excluding bu
 
 ## Commands
 
-| Command | Purpose | Principal options |
-| --- | --- | --- |
-| `scan` | generate the semantic YAML | `--output` (required), `--database`, `--schema`, `--table`, `--sample-rows`, `--overwrite` |
-| `run` | open a window or ask again | `--window` (omit with `--request`), `--semantic`, `--mode`, `--coding-profile`, `--language`, `--format` |
-| `chat` | interactive multi-turn session in a terminal | `--window`, `--semantic`; requires a TTY |
-| `resume` | submit clarifications, review a plan, continue an interrupted run | `--request` (see `examples/resume.request.json`) |
-| `status` | query run or session status | `--run` / `--session`, `--events`, `--after-sequence` |
-| `cancel` | cancel a running operation | `--run` |
-| `debug` | execute SQL read-only | `--sql-file` / `--session`, `--main` / `--range` / `--cte` / `--branch`, `--row-limit`, `--timeout-seconds` |
-| `history` | list or read versions | `--session`, `--kind sql\|plan`, `--version` |
-| `restore` | restore a version as a new version | `--session`, `--kind`, `--version` |
-| `import` | import SQL or semantics from a file | `--session`, `--kind`, `--input` |
-| `export` | export a work record or artifact | `--record` (identifier from `history`) / `--artifact`, `--output` |
-| `recover` | repair runs and the memory index after abnormal termination | `--run` / `--memory-index` |
-| `memory show` | inspect business memory | `--database`, `--type`, `--query`, `--history`, `--as-of` |
-| `memory forget` | delete a single memory record | `--id` / `--request` |
+| Command         | Purpose                                                           | Principal options                                                                                           |
+| --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `scan`          | generate the semantic YAML                                        | `--output` (required), `--database`, `--schema`, `--table`, `--sample-rows`, `--overwrite`                  |
+| `run`           | open a window or ask again                                        | `--window` (omit with `--request`), `--semantic`, `--mode`, `--coding-profile`, `--language`, `--format`    |
+| `chat`          | interactive multi-turn session in a terminal                      | `--window`, `--semantic`; requires a TTY                                                                    |
+| `resume`        | submit clarifications, review a plan, continue an interrupted run | `--request` (see `examples/resume.request.json`)                                                            |
+| `status`        | query run or session status                                       | `--run` / `--session`, `--events`, `--after-sequence`                                                       |
+| `cancel`        | cancel a running operation                                        | `--run`                                                                                                     |
+| `debug`         | execute SQL read-only                                             | `--sql-file` / `--session`, `--main` / `--range` / `--cte` / `--branch`, `--row-limit`, `--timeout-seconds` |
+| `history`       | list or read versions                                             | `--session`, `--kind sql\|plan`, `--version`                                                                |
+| `restore`       | restore a version as a new version                                | `--session`, `--kind`, `--version`                                                                          |
+| `import`        | import SQL or semantics from a file                               | `--session`, `--kind`, `--input`                                                                            |
+| `export`        | export a work record or artifact                                  | `--record` (identifier from `history`) / `--artifact`, `--output`                                           |
+| `recover`       | repair runs and the memory index after abnormal termination       | `--run` / `--memory-index`                                                                                  |
+| `memory show`   | inspect business memory                                           | `--database`, `--type`, `--query`, `--history`, `--as-of`                                                   |
+| `memory forget` | delete a single memory record                                     | `--id` / `--request`                                                                                        |
 
 Output is JSON by default (`chat` is plain text). With `--format jsonl`, `run` and `resume` write events line by line; the other commands that accept the flag print only the final result line.
 
@@ -196,13 +196,7 @@ The interface provides SQL editing and formatting, conversational generation and
 - **Is plan mode mandatory?** No. Ordinary mode produces SQL directly; plan mode suits structurally complex work or cases where the definition must be confirmed first.
 - **How are multiple databases distinguished?** By `source_id`, which must equal the key under `databases`. A session binds to one of them at creation and does not switch across databases.
 
-## Documentation
-
-- [Stability test report](reports/stability_report_20261122.md)
-- [Remediation plan: parsing and failure traceability](reports/fix_plan_issues_1_4_20261122.md)
-- [Frontend delivery record](reports/web_frontend_delivery_20261122.md)
-- [Implementation status](reports/implementation_status_20261116.md)
-- [Self-check script: decision-parsing replay](reports/json_decision_repair_check_20261122.py)
+<br />
 
 ## Development
 
@@ -215,9 +209,9 @@ cd web && python server/bridge.py --config ../coder.yaml --port 8777
 cd web && npm install && npm run dev
 ```
 
-| Path | Purpose |
-| --- | --- |
-| `src/sql_coder/cli.py` | command definition and dispatch |
-| `src/sql_coder/runtime.py` | sessions, runs, versions, export, debugging |
-| `src/sql_coder/core/` | planning, policy, tools, history and memory hooks |
-| `web/server/bridge.py` | HTTP bridge and event forwarding |
+| Path                       | Purpose                                           |
+| -------------------------- | ------------------------------------------------- |
+| `src/sql_coder/cli.py`     | command definition and dispatch                   |
+| `src/sql_coder/runtime.py` | sessions, runs, versions, export, debugging       |
+| `src/sql_coder/core/`      | planning, policy, tools, history and memory hooks |
+| `web/server/bridge.py`     | HTTP bridge and event forwarding                  |
