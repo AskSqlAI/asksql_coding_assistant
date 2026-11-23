@@ -1,65 +1,73 @@
 # SQL Coder
 
-## 项目简介
+# 本地运行的 SQL 开发智能体
 
-SQL Coder 是一个在本地运行的 SQL 开发智能体。系统将自然语言需求或分析型问题转化为可读、可执行、可回溯的 SQL 语句，并以版本、计划与调试证据的形式留存完整过程。系统的外部依赖仅限配置中声明的模型端点与数据库实例，不引入第三方托管服务；命令行接口与 Python SDK 共用同一套核心，仓库同时提供一套通过本地桥接与该核心对接的 Web 界面，两者行为一致。
+![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
+
+[**快速开始**](#快速开始) · [**命令参考**](#命令参考) · [**事件模型**](#事件模型) · [**Web 界面**](#web-界面) · [**常见问题**](#常见问题)
 
 English version: [README.md](README.md)
 
-## 项目亮点
+---
 
-1. **数据库语义文件的自动检索与生成。** 系统可直接连接目标数据库，检索表结构、字段类型与取值分布，生成并维护符合 OSI 标准的数据库语义文件。该文件以 YAML 形式落地，允许按业务语境在本地修订（别名、同义词、权重、枚举取值），修订结果在后续生成中持续作为上下文生效。
-2. **SQL 的项目规划与澄清。** 除直接生成之外，系统提供规划模式：先生成查询计划并交由人工审核，审核通过后方按计划编写 SQL。当指标口径、统计窗口或字段归属存在歧义时，系统主动发起澄清，列出候选项与推荐项，获得答复后继续执行，而非依据假设直接产出。
-3. **SQL 的分步调试。** 系统支持对整条语句、编辑器选区、指定 CTE 或 UNION 分支分别执行，返回结果集、返回行数与耗时，并受行数上限、结果字节上限与超时时间约束。执行过程严格只读，调试证据以文件形式归档，可供后续追溯。
-4. **记忆模块。** 系统按项目沉淀业务口径、定义与查询约束，支持按时间点回溯与版本查看；记忆在后续会话中作为上下文注入，使智能体对同一业务对象的理解随使用逐步收敛，减少重复澄清。
+**SQL Coder** 将自然语言需求或分析型问题转化为可读、可执行、可回溯的 SQL，并把查询计划、澄清答复与调试证据一并留存，使每一次产出均可追溯、可复现。命令行接口与 Python SDK 共用同一套核心，仓库另附一套经本地桥接对接该核心的 Web 界面，两者行为一致。
 
-## 功能特性
+> [!NOTE]
+> 系统完全本地运行，不依赖第三方托管服务。除配置中声明的模型端点与数据库外，不产生其他出站请求。
 
-- **双模式生成**：普通模式直接产出 SQL；规划模式先产出查询计划，经人工确认后生成 SQL。
-- **主动澄清**：以结构化问题（候选项、推荐项、自由补充）收敛需求歧义，答复与过程一并留存。
-- **版本化产出**：每次提交生成一个 `SQL vN` 版本，支持历史浏览、差异查看、版本恢复与文件导出。
-- **只读执行验证**：对整条语句、选区、CTE 或 UNION 分支执行验证，返回结果集与耗时。
-- **业务记忆**：口径、定义与查询约束按项目沉淀，支持历史视图与时间点视图。
-- **语义抽取**：直接读取数据库结构与样本，产出语义 YAML 作为生成上下文。
-- **结构化事件流**：`--format jsonl` 输出逐行事件，CLI 与 Web 界面消费同一套事件契约。
-- **可移植部署**：不依赖特定云服务或托管组件，模型与数据库均由使用者自行配置。
+## 为什么需要它
 
-## 目录结构
+通用对话式助手在数据任务上存在三类反复出现的问题：每轮重新探索库结构、自行发明指标口径、给出的数字与既有定义不一致。传统语义层要求持续人工维护，且难以吸收既有的业务知识。**SQL Coder** 以下列四项机制应对：
 
-```
-src/sql_coder/        CLI 与 Python SDK（共用核心）
-  cli.py              命令行入口（coder）
-  runtime.py          CoderApplication：会话、运行、版本、导出、调试
-  core/               planner / policy / 工具 / 历史 / 记忆钩子
-  agent/              智能体循环、事件、JSON 修复
-  extraction/         语义抽取
-web/                  Web 界面（Vue 3 + Naive UI + CodeMirror 6）
-  server/bridge.py    本地桥接：调用上述 SDK，不修改后端实现
-  src/                前端源码
-examples/             配置与请求体示例
-reports/              设计文档、测试记录、自检脚本
-content/              运行时工作区（会话、版本、记忆、事件）
-```
+- **语义文件的自动检索与生成。** 直连目标数据库检索表结构、字段类型与取值分布，生成符合 OSI 标准的数据库语义文件；该文件以 YAML 落地，可按业务语境在本地修订（别名、同义词、权重、枚举取值），修订结果持续作为生成上下文。
+- **SQL 的项目规划与澄清。** 规划模式先生成查询计划并交由人工审核，审核通过后方按计划编写 SQL；当指标口径、统计窗口或字段归属存在歧义时，系统主动发起结构化澄清，列出候选项与推荐项，而非依据假设直接产出。
+- **SQL 的分步调试。** 整条语句、编辑器选区、指定 CTE 与 UNION 分支可分别执行，返回结果集、返回行数与耗时，并受行数、结果字节与超时约束；执行严格只读，调试证据以文件归档。
+- **记忆模块。** 按项目沉淀业务口径、定义与查询约束，支持时间点回溯与版本查看；记忆在后续会话中作为上下文注入，使智能体对同一业务对象的理解随使用逐步收敛。
 
-## 安装
+## 能力对照
+
+| 能力 | 通用对话式助手 | 传统语义层 | **SQL Coder** |
+| --- | :---: | :---: | :---: |
+| 自动构建库结构与取值上下文 | 否 | 人工 | ✓ |
+| 生成并支持本地修订的 OSI 语义文件 | 否 | 部分 | ✓ |
+| 先规划、经人工审核后生成 | 否 | 否 | ✓ |
+| 口径歧义时主动澄清 | 偶发 | 否 | ✓ |
+| 只读分步调试（含 CTE 与 UNION 分支） | 否 | 否 | ✓ |
+| 口径记忆与时间点回溯 | 否 | 部分 | ✓ |
+| 不依赖托管服务 | 视厂商 | 视厂商 | ✓ |
+
+## 适用与不适用
+
+**适用：** 需要让智能体在既定口径下查询自有数仓或业务库；业务知识分散于文档与人工经验、需要逐步沉淀；要求生成过程可审核、结果可回溯、执行只读。
+
+**不适用：** 无可用 SQL 数据库的场景；仅需一次性临时查询的场景。
+
+**支持范围：** MySQL、PostgreSQL、SQLite（依 SQLAlchemy 方言与对应驱动）；模型侧为任意兼容 Chat Completions 的端点，包括 DeepSeek、OpenAI 与自建网关。
+
+## 快速开始
 
 ```bash
-# uv（推荐）
-uv venv && uv pip install -e ".[mysql]"        # PostgreSQL 使用 ".[postgresql]"
-
-# 或 pip
+# 1) 安装（uv 或 pip，二选一）
+uv venv && uv pip install -e ".[mysql]"
 python -m venv .venv && .venv/Scripts/pip install -e ".[mysql]"
+
+# 2) 声明模型与数据库后，生成语义文件
+coder scan --config coder.yaml --output semantic.yaml --database sales
+
+# 3) 建立窗口并提交首个问题
+coder run "统计每个客户的订单总额，取前 10 名" \
+  --config coder.yaml --window orders --semantic semantic.yaml
+
+# 4) 查看运行状态，并执行只读验证
+coder status --config coder.yaml --session <session_id> --events
+coder debug --config coder.yaml --session <session_id> --main
 ```
 
-安装后提供 `coder` 命令，亦可通过 `python -m sql_coder` 调用。
-
-## 配置
-
-配置文件为 YAML，声明数据库绑定、模型端点与运行参数，完整示例见 `examples/` 目录。
+配置示例：
 
 ```yaml
 version: 1
-databases:                       # 可声明多个数据库；键名须与 source_id 一致
+databases:                       # 可声明多个库；键名须与 source_id 一致
   sales:
     dialect: mysql
     driver: pymysql
@@ -67,90 +75,78 @@ databases:                       # 可声明多个数据库；键名须与 sourc
     port: 3306
     database: shop
     username: reader
-    password_env: CODER_DB_PASSWORD   # 以环境变量引用，避免明文
+    password_env: CODER_DB_PASSWORD
 llm:
   protocol: chat_completions
   base_url: https://api.example.com/v1
-  model: your-model
+  model: model-name
   api_key_env: CODER_LLM_API_KEY
-  timeout_seconds: 120
 runtime:
-  workspace: ./content            # 会话与产出的落盘位置
+  workspace: ./content
   language: chinese               # chinese | english
   mode: ordinary                  # ordinary | plan
-  coding_profile: general         # general | sp（存储过程）
 memory:
   enabled: true
   project_id: demo
-  actor_id: local-user
-  timezone: Asia/Shanghai
 data_access:
-  sampling_enabled: false         # 是否允许读取真实数据样本
-  max_rows: 100
+  sampling_enabled: false
 ```
 
-凭据建议通过 `password_env` / `api_key_env` 引用环境变量。包含明文的配置文件（例如本地的 `runtime.private.yaml`）已列入 `.gitignore`，不应提交至版本库。
+> [!IMPORTANT]
+> 凭据应通过 `password_env` 与 `api_key_env` 引用环境变量。包含明文的配置文件（例如本地的 `runtime.private.yaml`）已列入 `.gitignore`，不得提交至版本库。
 
-## 使用流程
+## 项目结构
 
-```bash
-export CODER_LLM_API_KEY=...  CODER_DB_PASSWORD=...
-
-# 1) 生成语义文件（检索表结构，可选采样）
-coder scan --config coder.yaml --output semantic.yaml --database sales
-
-# 2) 建立窗口并提交首个问题（--window 为会话名，--semantic 决定绑定的数据库）
-coder run "统计每个客户的订单总额，取前 10 名" \
-  --config coder.yaml --window orders --semantic semantic.yaml
-
-# 3) 查看运行状态与事件
-coder status --config coder.yaml --session <session_id> --events
-
-# 4) 执行验证（整条语句 / 选区 / 指定 CTE）
-coder debug --config coder.yaml --session <session_id> --main
-coder debug --config coder.yaml --session <session_id> --range "3:1-3:60"
+```text
+src/sql_coder/        CLI 与 Python SDK（共用核心）
+├── cli.py            命令行入口（coder）
+├── runtime.py        会话、运行、版本、导出、调试
+├── core/             planner / policy / 工具 / 历史 / 记忆钩子
+├── agent/            智能体循环、事件、JSON 修复
+└── extraction/       语义抽取
+web/                  Web 界面（Vue 3 + Naive UI + CodeMirror 6）
+├── server/bridge.py  本地桥接，仅调用上述 SDK
+└── src/              前端源码
+examples/             配置与请求体示例
+reports/              设计文档、测试记录、自检脚本
+content/              运行时工作区（会话、版本、记忆、事件）
 ```
 
-同一窗口内的后续提问自动携带会话上下文与当前 SQL 版本：
-
-```bash
-coder run "增加按城市分组的聚合" --config coder.yaml --window orders
-```
+提交 `src/`、`web/src/`、`examples/`、`reports/` 与配置模板；`content/` 为运行时数据，已在 `.gitignore` 中排除。
 
 ## 命令参考
 
 | 命令 | 用途 | 主要参数 |
-|---|---|---|
-| `scan` | 生成语义 YAML | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--enrich`、`--overwrite` |
-| `run` | 建立窗口或继续提问 | `--window`（使用 `--request` 时可省略）、`--semantic`、`--mode ordinary\|plan`、`--coding-profile general\|sp`、`--language`、`--request`、`--format` |
+| --- | --- | --- |
+| `scan` | 生成语义 YAML | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--enrich` |
+| `run` | 建立窗口或继续提问 | `--window`（`--request` 时可省略）、`--semantic`、`--mode`、`--coding-profile`、`--language`、`--format` |
 | `chat` | 终端交互式多轮会话 | `--window`、`--semantic`；需 TTY |
-| `resume` | 提交澄清答复、审核计划或继续中断的操作 | `--request`（JSON，见 `examples/resume.request.json`） |
-| `status` | 查询运行或会话状态 | `--run` / `--session`、`--events`、`--after-sequence`、`--limit` |
+| `resume` | 提交澄清答复、审核计划、继续中断的操作 | `--request`（见 `examples/resume.request.json`） |
+| `status` | 查询运行或会话状态 | `--run` / `--session`、`--events`、`--after-sequence` |
 | `cancel` | 取消正在运行的操作 | `--run` |
-| `debug` | 只读执行 SQL | `--sql-file` / `--session`、`--main` / `--range` / `--cte` / `--branch`、`--preview`、`--list-segments`、`--row-limit`、`--timeout-seconds` |
+| `debug` | 只读执行 SQL | `--sql-file` / `--session`、`--main` / `--range` / `--cte` / `--branch`、`--row-limit`、`--timeout-seconds` |
 | `history` | 列举或读取历史版本 | `--session`、`--kind sql\|plan`、`--version` |
 | `restore` | 恢复历史版本（生成新版本） | `--session`、`--kind`、`--version` |
-| `import` | 从文件导入 SQL 或语义 | `--session`、`--kind sql\|semantic`、`--input` |
-| `export` | 导出工作记录或产物 | `--record`（标识取自 `history` 输出）/ `--artifact`、`--output`、`--overwrite`、`--newline lf\|crlf` |
+| `import` | 从文件导入 SQL 或语义 | `--session`、`--kind`、`--input` |
+| `export` | 导出工作记录或产物 | `--record`（标识取自 `history`）/ `--artifact`、`--output` |
 | `recover` | 异常终止后修复运行与记忆索引 | `--run` / `--memory-index` |
-| `memory show` | 查看业务记忆 | `--database`、`--type`、`--query`、`--history`、`--revision`、`--as-of` |
+| `memory show` | 查看业务记忆 | `--database`、`--type`、`--query`、`--history`、`--as-of` |
 | `memory forget` | 删除单条记忆 | `--id` / `--request` |
 
-输出默认为 JSON；`--format jsonl` 将事件逐行输出至标准输出（适用于 `run`、`resume`、`scan`、`debug`、`recover`）。
+输出默认为 JSON；`--format jsonl` 将事件逐行输出至标准输出，适用于 `run`、`resume`、`scan`、`debug`、`recover`。
 
-退出码：`0` 成功、`1` 运行失败、`2` 请求不合法、`3` 等待人工决定（检查点）、`4` 模型或数据库错误、`5` 部分完成或 I/O 错误、`130` 已取消。
+退出码：`0` 成功、`1` 运行失败、`2` 请求不合法、`3` 等待人工决定、`4` 模型或数据库错误、`5` 部分完成或 I/O 错误、`130` 已取消。
 
 ## 事件模型
 
 ```json
 {"type":"run.started","payload":{"operation_id":"...","instruction":"..."}}
-{"type":"tool.started","payload":{"tool_name":"read_schema","arguments":{}}}
 {"type":"message.delta","payload":{"message_id":"...","text":"..."}}
 {"type":"work_record.committed","payload":{"revision":{"kind":"sql","version":1}}}
 {"type":"run.finished","payload":{"status":"pending","sql_version":1}}
 ```
 
-需要人工介入时，`run.finished.status` 为 `pending`，结果中携带 `checkpoint`（`coder_clarification` 或 `coder_plan_review`）；通过 `coder resume --request` 提交答复或审核意见后，运行继续。
+需要人工介入时，`run.finished.status` 为 `pending`，结果中携带 `checkpoint`（`coder_clarification` 或 `coder_plan_review`）；经 `coder resume --request` 提交答复或审核意见后，运行继续。
 
 ## Web 界面
 
@@ -159,18 +155,44 @@ Web 界面与 CLI 共用同一套 SDK：桥接进程仅导入现有模块（`sql
 ```bash
 cd web
 pip install -e ..                 # 未安装可编辑包时执行
-python server/bridge.py --config ../coder.yaml --port 8777   # 启动桥接
+python server/bridge.py --config ../coder.yaml --port 8777
 
-npm install && npm run dev        # 开发模式：http://127.0.0.1:5173（已代理 /ask）
-npm run build                     # 构建后由桥接直接托管：http://127.0.0.1:8777
+npm install && npm run dev        # 开发模式：http://127.0.0.1:5173
+npm run build                     # 构建后由桥接托管：http://127.0.0.1:8777
 ```
 
 界面提供 SQL 编辑与格式化、对话式生成与修改、澄清卡片、计划审核、版本历史与恢复、只读结果表格、差异复核、会话列表与创建（“数据主题”对应配置中的数据库）。
 
-## 运行时数据
+## 常见问题
 
-`content/` 为运行时工作区：`state/runtime.sqlite` 保存会话、运行、事件与版本索引；`records/` 保存 SQL 版本与调试证据；`memory/` 按日期沉淀记忆文件。该目录可在需要时清空，代价是历史会话丢失；CLI 与 Web 界面将在下次运行时重建其结构。
+- **是否向托管服务发送库结构或查询结果？** 不会。系统本地运行，唯一出站请求指向使用者配置的模型端点。
+- **数据库连接是否会写入数据？** 不会。执行链路仅允许只读查询，调试与验证均受行数与超时约束。
+- **模型返回无法解析的决策时如何处理？** 先做本地结构修复（去多余括号、取首个完整对象、补齐缺失括号）；仍失败则携带原文与解析错误发起一次结构修复请求，只允许修正结构、不得改写内容。
+- **是否必须使用规划模式？** 不必。普通模式直接产出 SQL；规划模式适用于结构复杂或需事先确认口径的场景。
+- **多个数据库如何区分？** 以 `source_id` 区分，`databases` 的键名须与之一致；会话在创建时绑定其中之一，后续不跨库切换。
 
-## 测试与文档
+## 文档
 
-`reports/` 按主题归档：迁移与实现记录、稳定性测试报告、缺陷修复方案，以及可直接运行的自检脚本（例如 `reports/json_decision_repair_check_20261122.py`，以真实模型输出回放验证解析修复逻辑）。
+- [稳定性测试报告](reports/stability_report_20261122.md)
+- [缺陷修复方案（解析与留痕）](reports/fix_plan_issues_1_4_20261122.md)
+- [前端交付记录](reports/web_frontend_delivery_20261122.md)
+- [实现状态](reports/implementation_status_20261116.md)
+- [自检脚本：决策解析回放](reports/json_decision_repair_check_20261122.py)
+
+## 开发与验证
+
+```bash
+# 后端自检（示例）
+python reports/json_decision_repair_check_20261122.py
+
+# 前端与桥接
+cd web && npm install && npm run dev
+python server/bridge.py --config ../coder.yaml --port 8777
+```
+
+| 路径 | 用途 |
+| --- | --- |
+| `src/sql_coder/cli.py` | 命令行定义与分发 |
+| `src/sql_coder/runtime.py` | 会话、运行、版本、导出、调试 |
+| `src/sql_coder/core/` | 规划、策略、工具、历史与记忆钩子 |
+| `web/server/bridge.py` | HTTP 桥接与事件转发 |
