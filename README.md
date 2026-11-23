@@ -46,54 +46,72 @@ General-purpose assistants fail on data tasks in three recurring ways: they re-e
 
 ## Quick start
 
+The repository ships no ready-to-use configuration; a local file is generated from the templates under `examples/`.
+
 ```bash
-# 1) Install (uv or pip)
-uv venv && uv pip install -e ".[mysql]"
-python -m venv .venv && .venv/Scripts/pip install -e ".[mysql]"
+# 1) Create and activate a virtual environment, then install (Windows)
+uv venv && .venv\Scripts\activate && uv pip install -e ".[mysql]"
+#    macOS / Linux: uv venv && source .venv/bin/activate && uv pip install -e ".[mysql]"
+#    Without uv: python -m venv .venv, activate it, then pip install -e ".[mysql]"
 
-# 2) Declare the model and database, then generate the semantic file
-coder scan --config coder.yaml --output semantic.yaml --database sales
+# 2) Export credentials; the names must match the *_env entries in the config
+export CODER_DB_PASSWORD='...'
+export CODER_LLM_API_KEY='...'
+#    Windows PowerShell: $env:CODER_DB_PASSWORD="..."; $env:CODER_LLM_API_KEY="..."
 
-# 3) Open a window and submit the first question
+# 3) Generate a local configuration from the example, fill in the model endpoint
+#    and database connection, and set runtime.workspace to ./content
+cp examples/runtime.mysql.example.yaml coder.yaml
+
+# 4) Generate the semantic file (add --overwrite if the target exists, --database if several are configured)
+coder scan --config coder.yaml --output semantic.yaml
+
+# 5) Open a window and submit the first question
 coder run "Total order amount per customer, top 10" \
   --config coder.yaml --window orders --semantic semantic.yaml
 
-# 4) Inspect the run and verify read-only
+# 6) Take session_id from the JSON printed above, then inspect and verify
 coder status --config coder.yaml --session <session_id> --events
 coder debug --config coder.yaml --session <session_id> --main
 ```
 
-Example configuration:
+The `database` and `memory` sections are both required:
 
 ```yaml
 version: 1
-databases:                       # multiple databases allowed; the key must equal source_id
-  sales:
-    dialect: mysql
-    driver: pymysql
-    host: 127.0.0.1
-    port: 3306
-    database: shop
-    username: reader
-    password_env: CODER_DB_PASSWORD
+database:
+  source_id: sales-mysql          # business id; the key under databases in multi-database setups
+  dialect: mysql
+  driver: pymysql
+  host: 127.0.0.1
+  port: 3306
+  database: shop
+  username: reader
+  password_env: CODER_DB_PASSWORD
 llm:
   protocol: chat_completions
   base_url: https://api.example.com/v1
   model: model-name
   api_key_env: CODER_LLM_API_KEY
 runtime:
-  workspace: ./content
+  workspace: ./content            # resolved against the configuration file's directory
   language: chinese               # chinese | english
   mode: ordinary                  # ordinary | plan
 memory:
   enabled: true
   project_id: demo
+  actor_id: local-user
+  timezone: Asia/Shanghai
 data_access:
   sampling_enabled: false
 ```
 
+`coder.yaml` is a documentation convention only; the path may be arbitrary. Paths declared inside the configuration (such as `runtime.workspace`) are resolved against the configuration file's directory: the example lives in `examples/` and therefore writes `runtime.workspace` as `../.runtime/...`; once copied to the repository root it should be changed to `./content`. Command-line arguments (`--output`, `--semantic`, `--input`) resolve against the current working directory. The commands below assume the repository root as the working directory.
+
+To declare several databases, replace the `database` section with a `databases` mapping whose keys equal each entry's `source_id`.
+
 > [!IMPORTANT]
-> Credentials should be referenced from the environment through `password_env` and `api_key_env`. Configuration files containing plaintext secrets (for example a local `runtime.private.yaml`) are listed in `.gitignore` and must not be committed.
+> Credentials are read from the environment through `password_env` and `api_key_env`; a missing variable makes the command fail. `.gitignore` excludes `runtime.private.yaml` only — a custom file such as `coder.yaml` is not ignored, so add an ignore rule if it ever holds plaintext credentials.
 
 ## Project layout
 
@@ -112,13 +130,13 @@ reports/              design notes, test records, self-check scripts
 content/              runtime workspace (sessions, versions, memory, events)
 ```
 
-Commit `src/`, `web/src/`, `examples/`, `reports/` and the configuration templates; `content/` holds runtime data and is excluded in `.gitignore`.
+Version control covers `src/`, `web/src/`, `examples/`, `reports/` (excluding build artifacts and verification output within it) and the configuration templates; `content/` holds runtime data and is excluded by `.gitignore`.
 
 ## Commands
 
 | Command | Purpose | Principal options |
 | --- | --- | --- |
-| `scan` | generate the semantic YAML | `--output` (required), `--database`, `--schema`, `--table`, `--sample-rows`, `--enrich` |
+| `scan` | generate the semantic YAML | `--output` (required), `--database`, `--schema`, `--table`, `--sample-rows`, `--overwrite` |
 | `run` | open a window or ask again | `--window` (omit with `--request`), `--semantic`, `--mode`, `--coding-profile`, `--language`, `--format` |
 | `chat` | interactive multi-turn session in a terminal | `--window`, `--semantic`; requires a TTY |
 | `resume` | submit clarifications, review a plan, continue an interrupted run | `--request` (see `examples/resume.request.json`) |
@@ -133,7 +151,7 @@ Commit `src/`, `web/src/`, `examples/`, `reports/` and the configuration templat
 | `memory show` | inspect business memory | `--database`, `--type`, `--query`, `--history`, `--as-of` |
 | `memory forget` | delete a single memory record | `--id` / `--request` |
 
-Output is JSON by default; `--format jsonl` writes events line by line to standard output for `run`, `resume`, `scan`, `debug` and `recover`.
+Output is JSON by default (`chat` is plain text). With `--format jsonl`, `run` and `resume` write events line by line; the other commands that accept the flag print only the final result line.
 
 Exit codes: `0` success, `1` run failed, `2` invalid request, `3` awaiting human decision, `4` model or database error, `5` partial completion or I/O error, `130` cancelled.
 
@@ -150,15 +168,22 @@ When human intervention is required, `run.finished.status` is `pending` and the 
 
 ## Web interface
 
-The web interface shares the same SDK as the CLI: the bridge imports only existing modules (`sql_coder.runtime`, `config`, `store`) and modifies neither backend code nor data contracts.
+The web interface shares the same SDK as the CLI; the bridge works against the core through the SDK and the workspace store.
+
+Prerequisite: a semantic file already exists in the repository root (the `semantic.yaml` produced in step 4 of the quick start), from which the available data subjects are resolved when a session is created. Node.js 18 or later is required.
 
 ```bash
+# Terminal 1: start the bridge from a terminal with .venv activated
+# (long-running, foreground)
 cd web
 pip install -e ..                 # only when the editable package is absent
 python server/bridge.py --config ../coder.yaml --port 8777
 
-npm install && npm run dev        # development: http://127.0.0.1:5173
-npm run build                     # or serve the build through the bridge: http://127.0.0.1:8777
+# Terminal 2: start the frontend dev server (/ask is proxied to 8777)
+cd web && npm install && npm run dev      # http://127.0.0.1:5173
+
+# Or build once and let the bridge serve it; terminal 2 is not needed
+cd web && npm run build                   # http://127.0.0.1:8777
 ```
 
 The interface provides SQL editing and formatting, conversational generation and modification, clarification cards, plan review, version history and restoration, read-only result tables, diff review, and session listing and creation (the "subject" corresponds to a configured database).
@@ -185,9 +210,9 @@ The interface provides SQL editing and formatting, conversational generation and
 # backend self-check (example)
 python reports/json_decision_repair_check_20261122.py
 
-# frontend and bridge
+# frontend and bridge (two terminals)
+cd web && python server/bridge.py --config ../coder.yaml --port 8777
 cd web && npm install && npm run dev
-python server/bridge.py --config ../coder.yaml --port 8777
 ```
 
 | Path | Purpose |

@@ -46,54 +46,72 @@ English version: [README.md](README.md)
 
 ## 快速开始
 
+仓库不附带可直接使用的配置文件，需以 `examples/` 中的示例为模板生成本地配置。
+
 ```bash
-# 1) 安装（uv 或 pip，二选一）
-uv venv && uv pip install -e ".[mysql]"
-python -m venv .venv && .venv/Scripts/pip install -e ".[mysql]"
+# 1) 安装并激活虚拟环境（Windows）
+uv venv && .venv\Scripts\activate && uv pip install -e ".[mysql]"
+#    macOS / Linux：uv venv && source .venv/bin/activate && uv pip install -e ".[mysql]"
+#    未安装 uv 时：python -m venv .venv，激活后执行 pip install -e ".[mysql]"
 
-# 2) 声明模型与数据库后，生成语义文件
-coder scan --config coder.yaml --output semantic.yaml --database sales
+# 2) 导出凭据，变量名须与配置文件中的 *_env 一致
+export CODER_DB_PASSWORD='...'
+export CODER_LLM_API_KEY='...'
+#    Windows PowerShell：$env:CODER_DB_PASSWORD="..."；$env:CODER_LLM_API_KEY="..."
 
-# 3) 建立窗口并提交首个问题
+# 3) 以示例为模板生成本地配置，填入模型端点与数据库连接，
+#    并将 runtime.workspace 设为 ./content
+cp examples/runtime.mysql.example.yaml coder.yaml
+
+# 4) 生成语义文件（目标已存在时加 --overwrite；多库时加 --database）
+coder scan --config coder.yaml --output semantic.yaml
+
+# 5) 建立窗口并提交首个问题
 coder run "统计每个客户的订单总额，取前 10 名" \
   --config coder.yaml --window orders --semantic semantic.yaml
 
-# 4) 查看运行状态，并执行只读验证
+# 6) 从上一步输出的 JSON 中取 session_id，用于查询状态与执行验证
 coder status --config coder.yaml --session <session_id> --events
 coder debug --config coder.yaml --session <session_id> --main
 ```
 
-配置示例：
+配置结构如下，`database` 与 `memory` 两段为必填：
 
 ```yaml
 version: 1
-databases:                       # 可声明多个库；键名须与 source_id 一致
-  sales:
-    dialect: mysql
-    driver: pymysql
-    host: 127.0.0.1
-    port: 3306
-    database: shop
-    username: reader
-    password_env: CODER_DB_PASSWORD
+database:
+  source_id: sales-mysql          # 业务标识；多库时用作 databases 的键
+  dialect: mysql
+  driver: pymysql
+  host: 127.0.0.1
+  port: 3306
+  database: shop
+  username: reader
+  password_env: CODER_DB_PASSWORD
 llm:
   protocol: chat_completions
   base_url: https://api.example.com/v1
   model: model-name
   api_key_env: CODER_LLM_API_KEY
 runtime:
-  workspace: ./content
+  workspace: ./content            # 相对配置文件所在目录解析
   language: chinese               # chinese | english
   mode: ordinary                  # ordinary | plan
 memory:
   enabled: true
   project_id: demo
+  actor_id: local-user
+  timezone: Asia/Shanghai
 data_access:
   sampling_enabled: false
 ```
 
+`coder.yaml` 为文档约定名，配置文件路径可任意。配置文件内声明的路径（如 `runtime.workspace`）以配置文件所在目录为基准：示例位于 `examples/`，其 `runtime.workspace` 写作 `../.runtime/...`，复制到仓库根目录后应改为 `./content`；命令行参数（`--output`、`--semantic`、`--input`）按当前工作目录解析。以下命令均假定在仓库根目录执行。
+
+声明多个数据库时，将 `database` 段替换为 `databases` 映射，键名须与各段的 `source_id` 一致。
+
 > [!IMPORTANT]
-> 凭据应通过 `password_env` 与 `api_key_env` 引用环境变量。包含明文的配置文件（例如本地的 `runtime.private.yaml`）已列入 `.gitignore`，不得提交至版本库。
+> 凭据通过 `password_env` 与 `api_key_env` 从环境变量读取，变量缺失时命令直接失败。`.gitignore` 仅排除 `runtime.private.yaml`；自行创建的配置（如 `coder.yaml`）不会被自动忽略，若其中写入明文凭据，应自行补充忽略规则。
 
 ## 项目结构
 
@@ -112,13 +130,13 @@ reports/              设计文档、测试记录、自检脚本
 content/              运行时工作区（会话、版本、记忆、事件）
 ```
 
-提交 `src/`、`web/src/`、`examples/`、`reports/` 与配置模板；`content/` 为运行时数据，已在 `.gitignore` 中排除。
+纳入版本控制的内容为 `src/`、`web/src/`、`examples/`、`reports/`（其中的构建产物与验证输出目录除外）与配置模板；`content/` 存放运行时数据，由 `.gitignore` 排除。
 
 ## 命令参考
 
 | 命令 | 用途 | 主要参数 |
 | --- | --- | --- |
-| `scan` | 生成语义 YAML | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--enrich` |
+| `scan` | 生成语义 YAML | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--overwrite` |
 | `run` | 建立窗口或继续提问 | `--window`（`--request` 时可省略）、`--semantic`、`--mode`、`--coding-profile`、`--language`、`--format` |
 | `chat` | 终端交互式多轮会话 | `--window`、`--semantic`；需 TTY |
 | `resume` | 提交澄清答复、审核计划、继续中断的操作 | `--request`（见 `examples/resume.request.json`） |
@@ -133,7 +151,7 @@ content/              运行时工作区（会话、版本、记忆、事件）
 | `memory show` | 查看业务记忆 | `--database`、`--type`、`--query`、`--history`、`--as-of` |
 | `memory forget` | 删除单条记忆 | `--id` / `--request` |
 
-输出默认为 JSON；`--format jsonl` 将事件逐行输出至标准输出，适用于 `run`、`resume`、`scan`、`debug`、`recover`。
+输出默认为 JSON（`chat` 为纯文本）。`--format jsonl` 下，`run` 与 `resume` 逐行输出事件，其余支持该开关的命令只输出最终结果行。
 
 退出码：`0` 成功、`1` 运行失败、`2` 请求不合法、`3` 等待人工决定、`4` 模型或数据库错误、`5` 部分完成或 I/O 错误、`130` 已取消。
 
@@ -150,15 +168,21 @@ content/              运行时工作区（会话、版本、记忆、事件）
 
 ## Web 界面
 
-Web 界面与 CLI 共用同一套 SDK：桥接进程仅导入现有模块（`sql_coder.runtime`、`config`、`store`），不修改后端代码与数据契约。
+Web 界面与 CLI 共用同一套 SDK，桥接进程经 SDK 与工作区存储同核心交互。
+
+前置条件：仓库根目录已存在语义文件（快速开始第 4 步生成的 `semantic.yaml`），新建会话时从中解析可用的数据主题；运行环境需 Node.js 18 或更高版本。
 
 ```bash
+# 终端一：在已激活 .venv 的终端中启动桥接（常驻，前台运行）
 cd web
 pip install -e ..                 # 未安装可编辑包时执行
 python server/bridge.py --config ../coder.yaml --port 8777
 
-npm install && npm run dev        # 开发模式：http://127.0.0.1:5173
-npm run build                     # 构建后由桥接托管：http://127.0.0.1:8777
+# 终端二：启动前端开发服务器（已代理 /ask 至 8777）
+cd web && npm install && npm run dev      # http://127.0.0.1:5173
+
+# 或构建后由桥接直接托管，无需终端二
+cd web && npm run build                   # http://127.0.0.1:8777
 ```
 
 界面提供 SQL 编辑与格式化、对话式生成与修改、澄清卡片、计划审核、版本历史与恢复、只读结果表格、差异复核、会话列表与创建（“数据主题”对应配置中的数据库）。
@@ -185,9 +209,9 @@ npm run build                     # 构建后由桥接托管：http://127.0.0.1:
 # 后端自检（示例）
 python reports/json_decision_repair_check_20261122.py
 
-# 前端与桥接
+# 前端与桥接（分两个终端）
+cd web && python server/bridge.py --config ../coder.yaml --port 8777
 cd web && npm install && npm run dev
-python server/bridge.py --config ../coder.yaml --port 8777
 ```
 
 | 路径 | 用途 |
