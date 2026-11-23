@@ -1,5 +1,5 @@
 <template>
-  <NConfigProvider :locale="zhCN" :date-locale="dateZhCN" :theme-overrides="theme">
+  <NConfigProvider :locale="naiveLocale" :date-locale="naiveDateLocale" :theme-overrides="theme">
     <NMessageProvider>
       <div class="app-shell">
         <router-view />
@@ -9,7 +9,14 @@
 </template>
 
 <script setup>
-import { NConfigProvider, NMessageProvider, dateZhCN, zhCN } from 'naive-ui'
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { NConfigProvider, NMessageProvider, dateEnUS, dateZhCN, enUS, zhCN } from 'naive-ui'
+
+const { locale } = useI18n()
+// 组件库语言跟随界面语言，避免日期、空态等内置文案与界面不一致。
+const naiveLocale = computed(() => (locale.value === 'zh-CN' ? zhCN : enUS))
+const naiveDateLocale = computed(() => (locale.value === 'zh-CN' ? dateZhCN : dateEnUS))
 
 const theme = {
   common: {

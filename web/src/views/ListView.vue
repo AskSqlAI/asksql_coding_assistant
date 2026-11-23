@@ -4,6 +4,7 @@
       <div class="page-title">SQL Coder</div>
       <div class="header-actions">
         <NInput v-model:value="keyword" clearable :placeholder="t('sql_coder_list_keyword')" class="search" />
+        <LanguageSwitcher />
         <NButton size="small" type="primary" @click="createVisible = true">{{ t('sql_coder_list_create') }}</NButton>
       </div>
     </header>
@@ -13,9 +14,9 @@
         <span class="cell">{{ t('sql_coder_list_column_name') }}</span>
         <span class="cell">{{ t('coder_page_subject') }}</span>
         <span class="cell">{{ t('coder_page_dialect') }}</span>
-        <span class="cell">版本</span>
-        <span class="cell">更新时间</span>
-        <span class="cell">操作</span>
+        <span class="cell">{{ t('coder_list_version') }}</span>
+        <span class="cell">{{ t('coder_list_updated') }}</span>
+        <span class="cell">{{ t('sql_coder_actions') }}</span>
       </div>
       <div v-for="item in filtered" :key="item.id" class="row" role="button" tabindex="0"
         @click="open(item.id)" @keydown.enter="open(item.id)">
@@ -27,13 +28,13 @@
         <span class="cell actions">
           <NPopconfirm @positive-click="remove(item)">
             <template #trigger>
-              <button type="button" class="link danger" @click.stop>删除</button>
+              <button type="button" class="link danger" @click.stop>{{ t('sql_coder_delete') }}</button>
             </template>
             {{ t('sql_coder_list_delete_confirm') }}
           </NPopconfirm>
         </span>
       </div>
-      <div v-if="loading" class="empty">加载中…</div>
+      <div v-if="loading" class="empty">{{ t('coder_page_loading') }}</div>
       <div v-else-if="!filtered.length" class="empty">{{ t('coder_page_empty') }}</div>
     </div>
 
@@ -48,6 +49,7 @@ import { NButton, NInput, NPopconfirm, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api.js'
 import CreateWorkspace from '@/components/CreateWorkspace.vue'
+import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 
 const { t } = useI18n()
 const message = useMessage()

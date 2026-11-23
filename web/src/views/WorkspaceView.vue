@@ -12,6 +12,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <LanguageSwitcher />
         <NButton size="small" :disabled="!current || busy" @click="openHistory">{{ $t('coder_page_history') }}</NButton>
         <NButton size="small" @click="createVisible = true">{{ $t('coder_page_new_chat') }}</NButton>
       </div>
@@ -109,6 +110,7 @@ import { request, streamRequest } from '@/api.js'
 import SqlEditor from '@/components/SqlEditor.vue'
 import CoderChat from '@/components/CoderChat.vue'
 import CreateWorkspace from '@/components/CreateWorkspace.vue'
+import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 import DebugResult from '@/components/DebugResult.vue'
 
 const route = useRoute()

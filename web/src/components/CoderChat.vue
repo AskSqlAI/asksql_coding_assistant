@@ -53,10 +53,20 @@
         <div v-if="commandError" class="chat-error">{{ commandError }}</div>
         <div class="composer-footer">
           <span class="mode-seg">
-            <button type="button" :class="{ on: mode !== 'plan' }" :disabled="busy || !!pending?.hook_id"
-              :data-hint="$t('coder_chat_mode_normal_hint')" @click="emit('update:mode', 'ordinary')">{{ $t('coder_chat_mode_normal') }}</button>
-            <button type="button" class="hint-end" :class="{ on: mode === 'plan' }" :disabled="busy || !!pending?.hook_id"
-              :data-hint="$t('coder_chat_mode_plan_hint')" @click="emit('update:mode', 'plan')">{{ $t('coder_chat_mode_plan') }}</button>
+            <NTooltip placement="top" :disabled="busy || !!pending?.hook_id">
+              <template #trigger>
+                <button type="button" :class="{ on: mode !== 'plan' }" :disabled="busy || !!pending?.hook_id"
+                  @click="emit('update:mode', 'ordinary')">{{ $t('coder_chat_mode_normal') }}</button>
+              </template>
+              {{ $t('coder_chat_mode_normal_hint') }}
+            </NTooltip>
+            <NTooltip placement="top" :disabled="busy || !!pending?.hook_id">
+              <template #trigger>
+                <button type="button" :class="{ on: mode === 'plan' }" :disabled="busy || !!pending?.hook_id"
+                  @click="emit('update:mode', 'plan')">{{ $t('coder_chat_mode_plan') }}</button>
+              </template>
+              {{ $t('coder_chat_mode_plan_hint') }}
+            </NTooltip>
           </span>
           <span class="composer-hint">{{ $t('coder_chat_composer_hint') }}</span>
           <button v-if="busy && stoppable" type="button" class="send-button stop-button" @click="emit('cancel')">{{ $t('coder_chat_stop') }}</button>
@@ -71,6 +81,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { NTooltip } from 'naive-ui'
 import { coderCommandGroups, coderCommands, parseCoderCommands } from '@/utils/commands.js'
 import CoderClarification from './CoderClarification.vue'
 import CoderRun from './CoderRun.vue'
@@ -285,15 +296,6 @@ defineExpose({ fill, resetIntent })
   padding: 4px 12px; border-radius: 6px; cursor: pointer; }
 .mode-seg button.on { background: #1875ff; color: #fff; font-weight: 600; box-shadow: 0 1px 3px rgba(24, 117, 255, .4); }
 .mode-seg button:disabled { opacity: .5; cursor: default; }
-.mode-seg button[data-hint]::after { content: attr(data-hint); position: absolute; left: 0; bottom: calc(100% + 8px);
-  width: max-content; max-width: 216px; padding: 7px 10px; border-radius: 8px; background: #1f2937; color: #f8fafc;
-  font-size: 11.5px; font-weight: 400; line-height: 1.55; letter-spacing: 0; text-align: left;
-  white-space: normal; opacity: 0; visibility: hidden; transform: translateY(4px);
-  transition: opacity .14s ease, transform .14s ease, visibility .14s;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, .22); pointer-events: none; z-index: 40; }
-.mode-seg button[data-hint]:hover::after, .mode-seg button[data-hint]:focus-visible::after {
-  opacity: 1; visibility: visible; transform: translateY(0); }
-.mode-seg button.hint-end[data-hint]::after { left: auto; right: 0; }
 .composer-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 11px; color: #8b95a7; }
 .send-button { border: 0; border-radius: 9px; padding: 7px 15px; background: #1875ff; color: #fff; font: inherit; font-size: 12.5px;
