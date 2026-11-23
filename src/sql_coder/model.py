@@ -1,7 +1,8 @@
 import json
 import time
 from openai import OpenAI, OpenAIError
-from .agent.json_repair import MAX_DECISION_CHARS, close_unbalanced_json, strip_fence
+from .agent.json_repair import (MAX_DECISION_CHARS, close_unbalanced_json, strip_fence,
+                                trim_extra_closers)
 from .core.sql_coder_contracts import CoderError
 from .errors import ContractError, ModelError
 from .serialization import json_default
@@ -13,6 +14,21 @@ from .serialization import json_default
 PROVIDERS = ("deepseek", "openai")
 THINKING_EFFORTS = ("low", "medium", "high")
 DEFAULT_THINKING_EFFORT = "high"
+
+# The repair call sees the failed text and the parser error and may only fix structure: a model
+# that regenerates the decision would silently replace the planner's reasoning, which is worse
+# than failing with a code the caller can act on. Only the wrapper key is prescribed — the text
+# being repaired is not always a planner decision (memory preparation uses the same entry point).
+REPAIR_INSTRUCTION = (
+    "You repair one malformed JSON text. You are given the original text and the parser error. "
+    "Fix the structure only: add or drop brackets and commas, escape quotes and newlines, and delete "
+    "any prose or second object that follows the JSON. "
+    "Never add, remove or rewrite a field, value, SQL statement, question, option or sentence: every "
+    "string you return must already appear verbatim in the original text. "
+    "Return one JSON object whose outermost key is exactly `repaired_result`; its value is the "
+    "repaired content of the original text, keeping the shape and the values the original had. "
+    "Add no other key. Output JSON only: no explanation, no code fence."
+)
 
 
 def _effort(value):
@@ -64,21 +80,46 @@ def _coerce_plan_payload(result):
             try:
                 result = json.loads(raw_text)
             except (json.JSONDecodeError, ValueError, TypeError) as error:
-                repaired = close_unbalanced_json(raw_text)
-                if repaired is None:
+                result = _decode_decision(raw_text, error)
+                if result is None:
                     reason = f"invalid JSON: {error}"
                     break
-                try:
-                    result = json.loads(repaired)
-                except (json.JSONDecodeError, ValueError, TypeError) as repaired_error:
-                    reason = f"invalid JSON: {repaired_error}"
-                    break
-                continue
             continue
         break
     if not isinstance(result, dict):
         raise ValueError(reason)
     return result
+
+
+def _decode_decision(raw_text, error):
+    """Parse one planner decision, repairing the two shapes models actually return.
+
+    A trailing redundant bracket and an object followed by extra content are both complete
+    objects; only the text around them is wrong. Truncated replies keep going through
+    `close_unbalanced_json`. Anything still unparsable returns None, so the caller raises
+    MODEL_DECISION_INVALID rather than guessing inside the decision.
+    """
+    trimmed = trim_extra_closers(raw_text)
+    if trimmed is not None:
+        try:
+            return json.loads(trimmed)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            pass
+    if "Extra data" in str(error):
+        try:
+            value, _ = json.JSONDecoder().raw_decode(raw_text)
+        except (json.JSONDecodeError, ValueError):
+            value = None
+        # A prefix that carries no decision is a stray summary, not this step's decision.
+        if isinstance(value, dict) and ("action" in value or "output" in value):
+            return value
+    repaired = close_unbalanced_json(raw_text)
+    if repaired is not None:
+        try:
+            return json.loads(repaired)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            pass
+    return None
 
 
 class ModelClient:
@@ -218,10 +259,50 @@ class ModelClient:
         try:
             return _coerce_plan_payload(text)
         except ValueError as error:
+            repaired = self._repair_decision(text, error, tag)
+            if repaired is not None:
+                return repaired
             raise CoderError("The model returned a decision that could not be parsed",
                              code="MODEL_DECISION_INVALID",
                              params={"chars": len(text), "error": str(error),
                                      "head": text[:200], "tail": text[-120:]}) from error
+
+    def _repair_decision(self, text, error, tag):
+        """Ask once for a structural repair of the text that failed to parse.
+
+        The request carries the original text and the parser error, and the instruction forbids
+        touching content. The reply is wrapped as {"repaired_result": <repaired value>} so a repair
+        can never be mistaken for a fresh decision. Returns None when the reply carries no wrapped
+        value, so the caller reports MODEL_DECISION_INVALID instead of retrying again.
+        """
+        payload = {"parse_error": str(error), "invalid_decision": text}
+        request = self._request(REPAIR_INSTRUCTION, payload, "json_object", False,
+                                self.thinking_effort)
+        request["stream"] = False
+        if self.token:
+            self.token.check()
+        try:
+            completion = self._client().chat.completions.create(**request)
+        except OpenAIError as failure:
+            if self.token:
+                self.token.check()
+            raise ModelError("Configured LLM request failed: " + str(failure)) from failure
+        choice = completion.choices[0] if completion.choices else None
+        if choice is None:
+            raise ModelError("Model returned no completion choice")
+        repaired_text = choice.message.content or ""
+        self._log({"call": "json", "tag": f"{tag}:repair", "model": self.model,
+                   "messages": _messages(request), "output": _decoded(repaired_text)})
+        try:
+            value = _coerce_plan_payload(repaired_text)
+        except ValueError:
+            return None
+        # The wrapper is part of the contract: a bare value here means the model ignored the
+        # instruction. Only the wrapper key and the dict shape are enforced — the caller's own
+        # contract decides which inner keys matter (`action` for the planner, `definitions` for
+        # memory preparation), so no field name is assumed here.
+        decision = value.get("repaired_result")
+        return decision if isinstance(decision, dict) else None
 
     def generate(self, contract, schema):
         from .core.sql_coder_contracts import extract_generated_sql

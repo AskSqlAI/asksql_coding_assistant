@@ -10,6 +10,7 @@ Nothing inside the object is ever rewritten. When the text is cut in the middle 
 bracket does not match, `close_unbalanced_json` gives up instead of guessing — inventing content is
 worse than failing with a code the caller can act on.
 """
+import json
 from typing import Optional
 
 # A decision is a few KB at most; anything near this is a runaway generation, not a decision.
@@ -27,6 +28,27 @@ def strip_fence(text: str) -> str:
             lines = lines[:-1]
         return "\n".join(lines).strip()
     return value
+
+
+def trim_extra_closers(text: str, limit: int = 3) -> Optional[str]:
+    """Drop redundant closing brackets a model appended after the object had already closed.
+
+    Providers sometimes end a decision with one or two extra `}`; the object itself is complete,
+    so a strict parse reports "Extra data" instead of a truncation. Each candidate is re-parsed in
+    full before it is accepted and only a dict is returned, so a fragment that merely happens to
+    parse is never mistaken for the decision.
+    """
+    value = str(text or "").rstrip()
+    for _ in range(limit):
+        if not value or value[-1] not in "}]":
+            return None
+        value = value[:-1].rstrip()
+        try:
+            if isinstance(json.loads(value), dict):
+                return value
+        except (json.JSONDecodeError, ValueError, TypeError):
+            continue
+    return None
 
 
 def close_unbalanced_json(text: str) -> Optional[str]:
