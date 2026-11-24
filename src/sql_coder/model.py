@@ -7,11 +7,24 @@ from .core.sql_coder_contracts import CoderError
 from .errors import ContractError, ModelError
 from .serialization import json_default
 
-# Chat Completions is the only protocol, but the two families that use it put the reasoning
-# switch in different places on the same call: DeepSeek reads `extra_body.thinking`, OpenAI
-# reads `reasoning_effort` on its reasoning models. Messages, `stream`, JSON mode and the delta
-# shape are shared, so one request builder covers both.
-PROVIDERS = ("deepseek", "openai")
+# Chat Completions is the only protocol, so every vendor below is reached over the same
+# transport. `provider` only selects how the reasoning switch is expressed on that call:
+# DeepSeek reads `extra_body.thinking`, OpenAI reads `reasoning_effort` on its reasoning models,
+# and the remaining vendors are plain Chat Completions endpoints with nothing extra to send.
+# Aliases exist because users name the same vendor by product (ark, dashscope) or by company.
+PROVIDERS = {
+    "openai": "openai",
+    "deepseek": "deepseek",
+    "kimi": "kimi", "moonshot": "kimi",
+    "doubao": "doubao", "ark": "doubao",
+    "qwen": "qwen", "dashscope": "qwen",
+    "glm": "glm", "zhipu": "glm",
+    "minimax": "minimax",
+    "hunyuan": "hunyuan", "tencent": "hunyuan",
+    "xiaomi": "xiaomi", "mimo": "xiaomi",
+    # Self-hosted gateways (vLLM, Ollama, one-api) and any other OpenAI-compatible endpoint.
+    "generic": "generic", "openai_compatible": "generic",
+}
 THINKING_EFFORTS = ("low", "medium", "high")
 DEFAULT_THINKING_EFFORT = "high"
 
@@ -36,6 +49,16 @@ def _effort(value):
     if effort not in THINKING_EFFORTS:
         raise ContractError("llm.thinking_effort must be low, medium or high", value=effort)
     return effort
+
+
+def _is_openai_reasoning(model):
+    """OpenAI's reasoning families take `reasoning_effort` and the `developer` role.
+
+    The `-chat` snapshots (`gpt-5.2-chat-latest`) are Chat Completions variants of the same
+    family: they keep the `system` role and reject the reasoning switch, so they are excluded.
+    """
+    name = str(model).lower()
+    return name.startswith(("gpt-5", "o1", "o3", "o4")) and "-chat" not in name
 
 
 def _decoded(text):
@@ -134,23 +157,31 @@ class ModelClient:
         self.provider = self._provider()
         self.reasoning = self._provider_reasons()
         self.timeout = self.values.get("timeout_seconds", 120)
+        # `json_mode` exists for the gateways that reject `response_format: json_object`; the
+        # planner and memory paths already tolerate a plain-text reply through the repair pass.
+        self.json_mode = bool(self.values.get("json_mode", True))
         self.thinking_effort = _effort(self.values.get("thinking_effort") or DEFAULT_THINKING_EFFORT)
 
     def _provider(self):
         declared = str(self.values.get("provider") or "").strip().lower()
         if declared:
             if declared not in PROVIDERS:
-                raise ContractError("llm.provider must be deepseek or openai", value=declared)
-            return declared
+                raise ContractError("Unsupported llm.provider",
+                                    value=declared, supported=sorted(set(PROVIDERS.values())))
+            return PROVIDERS[declared]
         # Undeclared configs are identified by URL/model name; existing runtime.yaml files carry
         # no provider field and must keep working unchanged.
         identity = (self.base_url + " " + self.model).lower()
-        return "deepseek" if "deepseek" in identity else "openai"
+        if "deepseek" in identity:
+            return "deepseek"
+        if _is_openai_reasoning(self.model):
+            return "openai"
+        return "generic"
 
     def _provider_reasons(self):
         if self.provider == "deepseek":
             return True
-        return self.model.lower().startswith(("gpt-5","o1","o3","o4"))
+        return self.provider == "openai" and _is_openai_reasoning(self.model)
 
     def _log(self, record):
         # Every model call leaves one raw output record; callers only pass a tag, the sink owns
@@ -165,7 +196,7 @@ class ModelClient:
         request = {"model": self.model, "stream": True,
                    "messages": [{"role": role, "content": system},
                                 {"role": "user", "content": prompt}]}
-        if output_type == "json_object":
+        if output_type == "json_object" and self.json_mode:
             request["response_format"] = {"type": "json_object"}
         if thinking:
             if not self.reasoning:

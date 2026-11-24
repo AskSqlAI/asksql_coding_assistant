@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
 
-**[快速开始](#快速开始)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[Web 界面](#web-界面)** · **[常见问题](#常见问题)**
+**[快速开始](#快速开始)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[Web 界面](#web-界面)** · **[常见问题](#常见问题)**
 
 English version: [README.md](README.md)
 
@@ -42,76 +42,430 @@ English version: [README.md](README.md)
 
 **不适用：** 无可用 SQL 数据库的场景；仅需一次性临时查询的场景。
 
-**支持范围：** MySQL、PostgreSQL、SQLite（依 SQLAlchemy 方言与对应驱动）；模型侧为任意兼容 Chat Completions 的端点，包括 DeepSeek、OpenAI 与自建网关。
+**支持范围：** MySQL、PostgreSQL；模型侧为任意兼容 Chat Completions 的端点，已给出 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元与小米 MiMo 的填写范本，自建网关同样可用。
 
 ## 快速开始
 
-仓库不附带可直接使用的配置文件，需以 `examples/` 中的示例为模板生成本地配置。
+本节假设你没用过本项目，也没配过类似的工具。按顺序做完即可跑通，全程约 20 分钟。每步末尾都写了「怎么确认这步成功了」；某步失败时先跳到[常见错误排查](#常见错误排查)，按报错原文找原因。
+
+### 第 0 步：准备三样东西
+
+| 需要           | 要求                         | 说明                                          |
+| ------------ | -------------------------- | ------------------------------------------- |
+| Python       | 3.11 或更高                   | `python --version` 查看。低版本装不上本项目             |
+| 一个数据库        | MySQL / PostgreSQL 任一      | 已有数据库就准备一个**只读账号**；暂时没有，可用一个 SQLite 文件先试通流程 |
+| 一个模型 API Key | 兼容 OpenAI Chat Completions | 见第 3 步。最省事的是 DeepSeek，充几块钱即可开始              |
+
+另需能访问模型端点与数据库的网络。其余数据（会话、版本、记忆）全部落在本地目录，不上传。
+
+### 第 1 步：安装
+
+如果还没拿到代码，先复制仓库再进入目录：
 
 ```bash
-# 1) 安装并激活虚拟环境（Windows）
-uv venv && .venv\Scripts\activate && uv pip install -e ".[mysql]"
-#    macOS / Linux：uv venv && source .venv/bin/activate && uv pip install -e ".[mysql]"
-#    未安装 uv 时：python -m venv .venv，激活后执行 pip install -e ".[mysql]"
+git clone <仓库地址> sql-coder-cli
+cd sql-coder-cli
+```
 
-# 2) 导出凭据，变量名须与配置文件中的 *_env 一致
-export CODER_DB_PASSWORD='...'
-export CODER_LLM_API_KEY='...'
-#    Windows PowerShell：$env:CODER_DB_PASSWORD="..."；$env:CODER_LLM_API_KEY="..."
+创建虚拟环境并安装（下面二选一；**没装 uv 就直接用方式 B**，不需要额外装什么）：
 
-# 3) 以示例为模板生成本地配置，填入模型端点与数据库连接，
-#    并将 runtime.workspace 设为 ./content
-cp examples/runtime.mysql.example.yaml coder.yaml
+```bash
+# 方式 A：使用 uv
+uv venv
+.venv\Scripts\activate              # Windows PowerShell / CMD
+source .venv/bin/activate           # macOS / Linux
+uv pip install -e ".[mysql]"        # PostgreSQL 用 ".[postgresql]"；只用 SQLite 用 uv pip install -e .
 
-# 4) 生成语义文件（目标已存在时加 --overwrite；多库时加 --database）
+# 方式 B：使用 Python 自带 venv
+python -m venv .venv
+.venv\Scripts\activate              # Windows
+source .venv/bin/activate           # macOS / Linux
+pip install -e ".[mysql]"
+```
+
+括号里的 `mysql` / `postgresql` 是数据库驱动，装错会影响连接：MySQL 用 `pymysql`，PostgreSQL 用 `psycopg2`，SQLite 是 Python 内置的，不需要附加依赖。
+
+**怎么确认这步成功了：**
+
+```bash
+coder --version        # 输出 sql-coder-cli 0.2.0
+```
+
+- 提示「coder 不是内部或外部命令」/「command not found」：虚拟环境没激活，或当前目录不是仓库根目录。
+- 激活成功的标志是命令行提示符前出现 `(.venv)`。
+
+### 第 2 步：准备数据库只读账号
+
+把下面五个值记在一边，第 5 步要用：**地址、端口、库名、账号与密码**。端口以实际为准（MySQL 默认 3306，PostgreSQL 默认 5432，云上常被改）。
+
+建议单独建一个只读账号，而不是用 root。MySQL：
+
+```sql
+CREATE USER 'coder_reader'@'%' IDENTIFIED BY '换成你的密码';
+GRANT SELECT ON sales.* TO 'coder_reader'@'%';
+```
+
+PostgreSQL：
+
+```sql
+CREATE USER coder_reader WITH PASSWORD '换成你的密码';
+GRANT CONNECT ON DATABASE sales TO coder_reader;
+GRANT USAGE ON SCHEMA public TO coder_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO coder_reader;
+```
+
+**如果用的是 SQLite（没有数据库服务器）：** 不用建账号，只要有一个带表的 `.sqlite` 文件。先造一个演示库：
+
+```bash
+python -c "import sqlite3;db=sqlite3.connect('demo.sqlite');db.execute('create table customers(id integer primary key, name text)');db.execute('create table orders(id integer primary key, customer_id integer, amount numeric, status text, created_at text)');db.executemany('insert into customers(name) values(?)',[('甲公司',),('乙公司',)]);db.executemany('insert into orders(customer_id,amount,status,created_at) values(?,?,?,?)',[(1,120,'paid','2026-01-05'),(2,80,'new','2026-01-06')]);db.commit()"
+```
+
+它会在当前目录生成 `demo.sqlite`（两张表、两行数据）。第 4 步仍复制同一份 `runtime.example.yaml`，第 5 步按文件里第 1 节「1.2 SQLite」把 `database` 段换成 SQLite 写法并把 `path` 指向它即可。
+
+**怎么确认这步成功了：** 用这个账号能连上并看到表。
+
+```bash
+mysql -h 127.0.0.1 -P 3306 -u coder_reader -p sales -e "show tables;"
+psql "host=localhost port=5432 dbname=sales user=coder_reader" -c "\dt"
+```
+
+### 第 3 步：拿到模型 API Key
+
+以 DeepSeek 为例（其它厂商见[模型接入](#模型接入url协议与填写范本)）：
+
+1. 打开 platform.deepseek.com 注册并登录；
+2. 在「API keys」里创建密钥，复制 `sk-` 开头的那串（只显示一次）；
+3. 新账号通常需要先充值少量余额，否则调用会报余额不足。
+
+拿到后在第 5 步直接填进 `llm.api_key`，不需要设置环境变量。密钥是明文，别把 `coder.yaml` 提交到 git（该文件已在 `.gitignore` 里）。
+
+### 第 4 步：创建配置文件
+
+仓库不自带可直接使用的配置，`examples/runtime.example.yaml` 是唯一模板（全部选项都在这一个文件里，带注释），复制一份改成自己的：
+
+```bash
+cp examples/runtime.example.yaml coder.yaml
+```
+
+- **放哪：** 放仓库根目录（与 README 同级）即可。文件名随意——`coder.yaml`、`runtime.private.yaml` 都在 `.gitignore` 里，不会被提交；命令里用 `--config` 指过去。本文统一用 `coder.yaml`，照抄命令即可。
+- **只有一份模板：** `examples/runtime.example.yaml` 装下了全部配置——主流程用 MySQL + DeepSeek，换 PostgreSQL / SQLite / 多库见第 1 节的 1.1\~1.3，换模型厂商（9 家 + 自建网关）见第 2 节的 2.1\~2.10。这些备用段落默认是注释状态，用哪段就把主流程里对应的段删掉再取消注释。
+- **要改的只有 9 处：** 模板里用 `[REQUIRED]` 标出（库的标识 `source_id`、地址、端口、库名、账号、密码，模型的 `base_url`、`model`、`api_key`）。填完即可运行，不需要设置任何环境变量。
+- **密码与密钥是明文：** 直接写在 `coder.yaml` 里，该文件已在 `.gitignore` 中，不会被提交。若你更习惯环境变量，可把 `password:`/`api_key:` 换成 `password_env:`/`api_key_env:` 再导出变量。
+- **路径规则：** 配置文件里的相对路径（如 `runtime.workspace`）按**配置文件所在目录**解析；命令行参数（`--output`、`--semantic`、`--input`）按**你执行命令时所在目录**解析。模板写的是 `./content`，复制到根目录后正好是 `<仓库根>/content`。
+- **`--request` 的 JSON 走另一套规则：** 其中的 `semantic_file`、`sql_file` 相对 `runtime.workspace` 解析，不是当前目录。
+
+**命令写法（Windows 用户注意）：** 下文命令是 bash 风格。PowerShell 里续行用反引号 `` ` ``（不是 `\`），`cp` 换成 `Copy-Item`，`<...>` 换成真实值（尖括号在 PowerShell 里是保留符，直接粘贴会报语法错误）。
+
+### 第 5 步：逐字段填写
+
+打开 `coder.yaml`，模板里每一行都有注释。下面是要点，改完对照一遍。
+
+**database 段（必填，指你要查的业务库）**
+
+| 字段                          | 含义                      | 怎么填                                                                            |
+| --------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
+| `source_id`                 | 这个库在本项目中的名字             | 自取，如 `sales-mysql`。会写进语义文件；改名后要重新 scan                                         |
+| `dialect`                   | 数据库类型                   | `mysql` / `postgresql` / `sqlite`                                              |
+| `driver`                    | 驱动                      | 必须与 dialect 配套：`pymysql` / `psycopg2` / `sqlite3`                              |
+| `host`                      | 数据库地址                   | 本机 `127.0.0.1`；云数据库填控制台给的地址                                                    |
+| `port`                      | 端口                      | MySQL `3306`，PostgreSQL `5432`；以实际为准                                           |
+| `database`                  | 库名                      | MySQL：填数据库/schema 名；PostgreSQL：填**数据库名**（schema 另外用 `schemas` 指定）；SQLite 不填这一项 |
+| `username`                  | 账号                      | 第 2 步建的只读账号                                                                    |
+| `password`                  | 密码                      | 直接填这个账号的密码。也支持改用 `password_env: 变量名` 或 `password_file: ./db.pwd`（三选一，不要同时写）      |
+| `charset`                   | 字符集（MySQL）              | 中文库用 `utf8mb4`                                                                 |
+| `schemas`                   | 要扫描的 schema（PostgreSQL） | 如 `[public]` 或 `[public, mart]`                                                |
+| `connect_timeout_seconds`   | 建连超时                    | 默认 10；跨公网可给 30                                                                 |
+| `statement_timeout_seconds` | 单条查询时限                  | 默认 30；大库扫描可调大                                                                  |
+
+SQLite 不用 host/port/username，改填 `path: ./demo.sqlite`（相对配置文件所在目录）。
+
+**llm 段（必填，指模型端点）**
+
+| 字段                | 含义         | 怎么填                                                                                                                                          |
+| ----------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocol`        | 接口协议       | 只能填 `chat_completions`，没有第二个可选值                                                                                                              |
+| `provider`        | 厂商标识（可选）   | 决定厂商私有参数怎么传。`deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`；不填则按地址和模型名自动判断         |
+| `base_url`        | 模型服务地址     | 照抄[模型接入](#模型接入url协议与填写范本)表格里那一列。**不要带 `/chat/completions`**，程序会自己拼；`/v1` 该有的地方（OpenAI、Kimi、Qwen、MiniMax、混元、小米）一个字都不能少，DeepSeek 的 `/v1` 可带可不带 |
+| `model`           | 模型名        | 必须与账号下可用的模型完全一致，区分大小写                                                                                                                        |
+| `api_key`         | 密钥          | 直接填 `sk-` 开头的密钥。也支持改用 `api_key_env: 变量名`（二选一）                                                                                    |
+| `timeout_seconds` | 单次调用时长上限   | 默认 120；默认带思考的模型（MiniMax、GLM、混元）建议 180\~300                                                                                                   |
+| `json_mode`       | 是否要求结构化输出  | 默认 `true`；个别网关不支持 `response_format: json_object` 时改成 `false`                                                                                 |
+
+`provider` 也接受几个更常见的别名：`moonshot`（=kimi）、`ark`（=doubao）、`dashscope`（=qwen）、`zhipu`（=glm）、`tencent`（=hunyuan）、`mimo`（=xiaomi）、`openai_compatible`（=generic）。
+
+本程序**不会主动开启厂商的深度思考**：`provider` 只影响两件事——DeepSeek 会被显式要求关闭思考，OpenAI 推理模型会改用 `developer` 角色；其余厂商按其默认行为执行，所以「同一个模型有时很慢」通常是它在默认思考。配置里没有开思考的开关。
+
+`base_url` 是最容易填错的一处，9 家厂商的现成范本集中在[模型接入](#模型接入url协议与填写范本)，填之前请对一眼。
+
+**runtime / memory 段（必填，第一次可原样保留）**
+
+| 字段                       | 含义     | 怎么填                                                           |
+| ------------------------ | ------ | ------------------------------------------------------------- |
+| `runtime.workspace`      | 运行产物目录 | 会话、版本、事件、记忆都写在这里，不存在会自动建。写 `./content` 即可                     |
+| `runtime.language`       | 输出语言   | `chinese` / `english`                                         |
+| `runtime.mode`           | 工作模式   | `ordinary` 直接产出 SQL；`plan` 先出查询计划、经你确认后再写                     |
+| `runtime.coding_profile` | 编码侧重   | `general` 通用；`sp` 存储过程与复杂脚本                                   |
+| `memory.project_id`      | 记忆分区   | 单库时可与 `source_id` 对齐；多库时用同一个项目名（如 `demo`），库之间由 `source_id` 区分 |
+| `memory.actor_id`        | 操作者标识  | 自取，如 `local-user`                                             |
+| `memory.timezone`        | 记忆时区   | 如 `Asia/Shanghai`                                             |
+
+### 第 6 步：验证数据库（只连库，不调模型）
+
+
+```bash
 coder scan --config coder.yaml --output semantic.yaml
+```
 
-# 5) 建立窗口并提交首个问题
-coder run "统计每个客户的订单总额，取前 10 名" \
-  --config coder.yaml --window orders --semantic semantic.yaml
+这一步只读数据库表结构与取值分布，**不调用模型**，因此它也是排查数据库配置的最佳手段——这一步过了，说明账号、地址、库名、驱动都没问题。
 
-# 6) 从上一步输出的 JSON 中取 session_id，用于查询状态与执行验证
-coder status --config coder.yaml --session <session_id> --events
+**怎么确认这步成功了：** 终端打印一段缩进 JSON（要单行加 `--format jsonl`），例如
+
+```json
+{"status": "completed", "output": "C:\\path\\to\\semantic.yaml", "tables": 12}
+```
+
+`tables` 大于 0 表示扫到了表；同时当前目录出现 `semantic.yaml`，用编辑器打开能看到 `semantic_model:` 下按表名分组的字段信息。
+
+失败时按报错对号入座：`Access denied for user` 看第 2 步；`ModuleNotFoundError: No module named 'pymysql'` 说明第 1 步的 extras 没装。
+
+语义文件已存在时加 `--overwrite`；只想扫某几张表可用 `--table orders --table customers`。
+
+### 第 7 步：提出第一个问题
+
+```bash
+coder run "统计每个客户的订单总额，取前 10 名" --config coder.yaml --window orders --semantic semantic.yaml
+```
+
+`--window` 是会话窗口名（自取，一个窗口 = 一段连续对话）；`--semantic` 指向第 6 步生成的文件，只在**新建窗口**时使用。
+
+**怎么确认这步成功了：** 输出 JSON 中（下面是节选）
+
+```json
+{"status": "completed", "session_id": "session_...", "run_id": "run_...", "sql_version": 1}
+```
+
+- `status` 为 `completed` 且 `sql_version` ≥ 1：SQL 已生成。
+- 把 `session_id` 记下来，第 8 步要用。
+- `run` 的输出不含 SQL 正文。想看写出来的 SQL：
+  ```bash
+  coder history --config coder.yaml --session <session_id> --version 1
+  ```
+
+**继续同一个话题**：再执行一次 `coder run "..." --config coder.yaml --window orders`（不要带 `--semantic`，带了会被忽略并提示）。窗口名可以重复用，重复即继续；换库才需要新窗口名——对已有窗口传别的库的语义文件会直接报 `Semantic file belongs to another database`。
+
+如果 `status` 是 `pending`，说明模型需要你先决定（口径澄清，或 `plan` 模式下等待审核计划）。看当前待处理的问题：
+
+```bash
+coder status --config coder.yaml --session <session_id>
+```
+
+返回里的 `pending` 就是待处理的检查点，`pending.questions` 是问题列表（`plan` 模式则是 `pending.plan_version`）。想看事件流水要用 `--run`：
+
+```bash
+coder status --config coder.yaml --run <run_id> --events
+```
+
+最省事的处理方式是用交互模式，澄清问题会逐条在终端里问：
+
+```bash
+coder chat --config coder.yaml --window orders
+```
+
+脚本化场景则写一份答复文件，存成 `answer.json` 后提交：
+
+```json
+{
+  "submission_id": "answer-1",
+  "session_id": "<上一步的 session_id>",
+  "checkpoint_id": "<pending.hook_id>",
+  "action": "answer",
+  "answers": [
+    {"question_id": "<pending.questions[0].id>", "answer_type": "manual", "text": "按订单创建时间统计，只算已支付"}
+  ]
+}
+```
+
+```bash
+coder resume --config coder.yaml --request answer.json
+```
+
+- `submission_id` 是本次提交的编号，自己起一个没重复过的即可（同一个编号重复提交不会重复执行）。
+- `checkpoint_id` 必须等于 `pending.hook_id`，否则报 `Checkpoint changed or was consumed`。
+- `answers` 必须覆盖**全部**问题（几个问题就几条），`question_id` 从 `pending.questions[].id` 抄，不要自己编。
+- `plan` 模式的答复不是 `answer`：审核通过用 `{"action": "approve_plan", "plan_version": <pending.plan_version>, "submission_id": ..., "session_id": ..., "checkpoint_id": ...}`；要求改计划用 `"action": "revise_plan"` 并加 `"instruction": "改成按季度汇总"`。
+
+### 第 8 步：验证 SQL 能真的执行
+
+```bash
 coder debug --config coder.yaml --session <session_id> --main
 ```
 
-配置结构如下，`database` 与 `memory` 两段为必填：
+`--main` 表示执行整条 SQL；也可用 `--cte`、`--branch`、`--range` 单独跑某一段。返回的 `results` 列表里每项含 `columns`、`rows`、`returned`（行数）、`elapsed_ms`（耗时），行数受 `data_access.max_rows` 限制。
 
-```yaml
-version: 1
-database:
-  source_id: sales-mysql          # 业务标识；多库时用作 databases 的键
-  dialect: mysql
-  driver: pymysql
-  host: 127.0.0.1
-  port: 3306
-  database: shop
-  username: reader
-  password_env: CODER_DB_PASSWORD
-llm:
-  protocol: chat_completions
-  base_url: https://api.example.com/v1
-  model: model-name
-  api_key_env: CODER_LLM_API_KEY
-runtime:
-  workspace: ./content            # 相对配置文件所在目录解析
-  language: chinese               # chinese | english
-  mode: ordinary                  # ordinary | plan
-memory:
-  enabled: true
-  project_id: demo
-  actor_id: local-user
-  timezone: Asia/Shanghai
-data_access:
-  sampling_enabled: false
+**怎么确认这步成功了：** `results` 里有列名与数据行，没有 error。整条链路到此跑通。
+
+### 第 9 步（可选）：打开 Web 界面
+
+前置条件：仓库根目录已有 `semantic.yaml`；Web 端按语义文件里的 `semantic_model.name` 识别「数据主题」，该值必须等于配置里的 `source_id`（`scan` 默认就写成 `source_id`，不要手改）。本机需 Node.js 18 或更高版本。
+
+```bash
+# 终端一：启动本地桥接（常驻前台）
+cd web
+python server/bridge.py --config ../coder.yaml --port 8777
+
+# 终端二：启动前端
+cd web && npm install && npm run dev      # http://127.0.0.1:5173
 ```
 
-`coder.yaml` 为文档约定名，配置文件路径可任意。配置文件内声明的路径（如 `runtime.workspace`）以配置文件所在目录为基准：示例位于 `examples/`，其 `runtime.workspace` 写作 `../.runtime/...`，复制到仓库根目录后应改为 `./content`；命令行参数（`--output`、`--semantic`、`--input`）按当前工作目录解析。以下命令均假定在仓库根目录执行。
+也可以 `cd web && npm run build`，构建后直接访问 <http://127.0.0.1:8777，无需第二个终端。>
 
-声明多个数据库时，将 `database` 段替换为 `databases` 映射，键名须与各段的 `source_id` 一致。
+### 常见错误排查
 
-> \[!IMPORTANT]
-> 凭据通过 `password_env` 与 `api_key_env` 从环境变量读取，变量缺失时命令直接失败。`.gitignore` 仅排除 `runtime.private.yaml`；自行创建的配置（如 `coder.yaml`）不会被自动忽略，若其中写入明文凭据，应自行补充忽略规则。
+先看报错类型再动手：`ContractError`（配置写错）、`ModelError`（模型端点问题）、`DatabaseError`（数据库问题）。命令的退出码含义见[命令参考](#命令参考)。
+
+| 报错或现象                                                          | 原因                                                                                                                    | 处理                                                                                   |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `Provide --config or CODER_CONFIG`                             | 命令没带 `--config`                                                                                                       | 补上 `--config coder.yaml`，或设环境变量 `CODER_CONFIG`                                       |
+| `KeyError: 'CODER_LLM_API_KEY'` / `'CODER_DB_PASSWORD'`        | 只有改用 `*_env` 写法时才会出现：环境变量没设、名字拼错，或换了新终端                                                                               | 对照 yaml 里的 `*_env` 值重新设置，`echo` 验证；或改回直接写 `password:` / `api_key:`                          |
+| `Access denied` / HTTP 401，且凭据看着没填 | 还在用模板里的占位值（`change-me`、`sk-replace-with-your-key`）                                                                 | 填真实密码与 Key                                                                                  |
+| `Missing llm configuration fields`                             | llm 段缺 `protocol` / `base_url` / `model`                                                                              | 补全这三个必填项                                                                             |
+| `Only chat_completions is implemented`                         | `protocol` 填了别的值                                                                                                      | 改成 `chat_completions`                                                                |
+| `Unsupported llm.provider`                                     | `provider` 不在支持列表                                                                                                     | 按报错里给出的 `supported` 列表改，或直接删掉该行                                                      |
+| `runtime config version must be 1`                             | 文件头 `version` 不是 1                                                                                                    | 改成 `version: 1`                                                                      |
+| HTTP 404，或 `model not found`                                   | `base_url` 多写了 `/chat/completions`、路径前缀不对（漏了 `compatible-mode`、填了 `/api/v1` 而非 `/api/paas/v4`），或 `model` 名不在账号下/拼写不一致 | 按[模型接入](#模型接入url协议与填写范本)的表格逐字核对地址与模型名                                                |
+| HTTP 401 / `Authentication failed`                             | Key 错、复制不全、带了空格，或 Key 与服务地址不配套                                                                                        | 重新复制；小米按量付费 Key（`sk-`）与 Token Plan Key（`tp-`）必须与各自地址成套                               |
+| `Configured LLM request failed: Connection error`              | 网络不通、代理拦截、地址不可达                                                                                                       | 先用 curl 测同一个地址；公司网络需配代理                                                              |
+| `Configured LLM request deadline exceeded`                     | 模型响应慢于 `timeout_seconds`                                                                                              | 调大 `timeout_seconds`（默认带思考的模型给 300）                                                  |
+| `ModuleNotFoundError: No module named 'pymysql'`（或 `psycopg2`） | 装机时 extras 装错                                                                                                         | 重装：`pip install -e ".[mysql]"` 或 `pip install -e ".[postgresql]"`                    |
+| `Access denied for user`                                       | 账号密码错，或该账号没有从你的 IP 登录的权限                                                                                              | 核对账号；MySQL 注意 `'user'@'%'` 与 `'user'@'localhost'` 是不同授权                              |
+| `Unknown database 'xxx'`                                       | 库名写错或不存在                                                                                                              | 以 `show databases;` 的结果为准                                                            |
+| scan 成功但 `tables` 为 0（或语义文件 `semantic_model.tables` 为空）        | 账号没有 SELECT 权限，或扫错了 schema                                                                                            | 补授权；PostgreSQL 用 `schemas` 指定 schema                                                 |
+| `Choose a database`                                            | 配了多个库，但 scan 没指定                                                                                                      | 加 `--database <键名>`，键名是 `databases` 下的键、也就是 `source_id`（如 `dw`），不是 `database` 字段里的库名 |
+| `Database key must equal its source_id`                        | 多库时 `databases` 的键名与内部 `source_id` 不一致                                                                                | 改成完全一致                                                                               |
+| `Unknown database ... known=[...]`                             | 语义文件的 `source_id` 与配置里的库名对不上（改名后没重新 scan，或拿错文件）                                                                       | 重新 scan，或 `--semantic` 指向对应库的文件                                                      |
+| `Semantic file belongs to another database`                    | 对已有窗口传了另一个库的语义文件                                                                                                      | 换库请用新的 `--window` 名称；同一窗口不能跨库                                                        |
+| `Window name already exists`                                   | 创建**新**窗口时名字与已有窗口重名                                                                                                   | 换一个窗口名；要接着说就沿用原来那个 `--window`                                                        |
+| `SQL file debug requires --semantic`                           | `debug --sql-file` 没给语义文件，程序无法知道连哪个库                                                                                  | 加 `--semantic semantic.yaml`                                                         |
+| `chat requires a TTY`                                          | TTY 指交互式终端；在管道、重定向或 CI 里 stdin/stdout 不是终端                                                                            | 改用 `run` / `resume`                                                                  |
+| `Checkpoint changed or was consumed`                           | `checkpoint_id` 与当前待处理的检查点不一致，或已经答过一次                                                                                 | 重新 `coder status --session` 取最新的 `pending.hook_id`                                   |
+| `MODEL_DECISION_INVALID`                                       | 模型返回的 JSON 无法解析（常见于小模型）                                                                                               | 换更强的模型；确认 `json_mode` 与端点能力匹配                                                        |
+| 中文乱码                                                           | 数据库字符集不是 `utf8mb4`，或终端编码问题                                                                                            | MySQL 补 `charset: utf8mb4`；Windows 终端用 PowerShell 7 或 `chcp 65001`                   |
+
+## 模型接入：URL、协议与填写范本
+
+`llm` 段只有一件事要理解：**填哪一家的地址、填到哪一级**。下面把这两件事拆开说清。
+
+### protocol：说的是接口协议，不是厂商
+
+`protocol` 描述请求走哪条接口路径，当前**只有一个合法值** `chat_completions`（对应 OpenAI 的 `POST /chat/completions`）。填 `openai`、`responses`、`anthropic` 都会直接报 `Only chat_completions is implemented`。
+
+厂商之间的差异不写在 `protocol` 里，而写在下面的 `provider`。
+
+### provider：说的是厂商，决定厂商私有参数怎么传
+
+`provider` 可选。它不影响请求地址，只决定遇到厂商私有参数时怎么处理：DeepSeek 会被显式要求关闭思考（`extra_body.thinking`），OpenAI 推理模型会改用 `developer` 角色、并在开启思考时携带 `reasoning_effort`，其余厂商按普通 Chat Completions 处理。
+
+不填时按地址与模型名自动判断（地址或模型名含 `deepseek` 视为 DeepSeek，`gpt-5`/`o1`/`o3`/`o4` 视为 OpenAI，其余按通用处理）。**用第三方网关时请显式写 `provider: generic`**：网关地址里常带 `deepseek` 字样，自动判断会给一个本来不吃该参数的端点多发一个字段。
+
+### base\_url：照抄表里那一列，不要再往后加路径
+
+程序用 OpenAI SDK 发请求，会在 `base_url` 末尾自动拼 `/chat/completions`。因此：
+
+- 表里给到哪一级就填到哪一级。`/v1`、`/v3`、`/compatible-mode/v1` 这些**该有就得有**——SDK 不会替你补，也不会替你删；
+- 但 `/chat/completions` 一定不要自己加，否则会拼成两遍。
+
+|   | 写法                                                                   | 结果                                                 |
+| - | -------------------------------------------------------------------- | -------------------------------------------------- |
+| ✗ | `https://api.deepseek.com/chat/completions`                          | 实际请求变成 `.../chat/completions/chat/completions`，404 |
+| ✗ | `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions` | 同上，404                                             |
+| ✗ | `https://open.bigmodel.cn/api/v1`                                    | 那是 Responses 协议入口，不是 Chat Completions，404          |
+| ✗ | `https://api.openai.com`                                             | 少了 `/v1`，SDK 不会补，404                               |
+| ✓ | `https://api.deepseek.com`                                           | 请求 `https://api.deepseek.com/chat/completions`     |
+| ✓ | `https://dashscope.aliyuncs.com/compatible-mode/v1`                  | 请求 `.../compatible-mode/v1/chat/completions`       |
+
+由程序自动识别和处理的部分：
+
+- **`/chat/completions`** —— 自动追加，你不要写；这就是 `protocol: chat_completions` 的含义。
+- **结尾多余的 `/`** —— 自动去掉（`https://api.deepseek.com/v1/` 可用，但建议不带斜杠）。
+- **`/responses`、`/messages`、`/anthropic`、`/embeddings`** —— 属于别的协议，本项目不走这些入口，写进去只会 404。
+- **`?api-version=...` 之类的查询串** —— 不支持，只填纯净地址。
+
+需要你自己保证的：域名与路径前缀必须与厂商文档给的一致（例如百炼的 `compatible-mode`、智谱的 `api/paas/v4`、方舟的 `api/v3` 都不能省或改）。
+
+### 9 家厂商的地址与模型名
+
+下表按 2026-11 官方模型列表整理。模型名会随厂商迭代变化，**以控制台/官方模型列表为准**；`base_url` 的形态是稳定的。
+
+| 厂商          | provider   | base\_url（填到这里）                                                                         | model 示例                                        |
+| ----------- | ---------- | --------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| OpenAI      | `openai`   | `https://api.openai.com/v1`                                                             | `gpt-5.2`、`gpt-5.2-chat-latest`                 |
+| DeepSeek    | `deepseek` | `https://api.deepseek.com`                                                              | `deepseek-v4-flash`、`deepseek-v4-pro`           |
+| Kimi（月之暗面）  | `kimi`     | `https://api.moonshot.cn/v1`                                                            | `kimi-k2.6`、`kimi-k2.5`                         |
+| 豆包（火山方舟）    | `doubao`   | `https://ark.cn-beijing.volces.com/api/v3`                                              | `doubao-seed-2-1-pro-260915` 或接入点 `ep-xxxxxxxx` |
+| MiniMax     | `minimax`  | `https://api.minimaxi.com/v1`                                                           | `MiniMax-M2.7`、`MiniMax-M3`                     |
+| Qwen（阿里云百炼） | `qwen`     | `https://dashscope.aliyuncs.com/compatible-mode/v1`                                     | `qwen3.8-max`、`qwen3.8-flash`                   |
+| GLM（智谱）     | `glm`      | `https://open.bigmodel.cn/api/paas/v4`                                                  | `glm-5`、`glm-5.3`                               |
+| 混元 HY（腾讯）   | `hunyuan`  | `https://api.hunyuan.cloud.tencent.com/v1` 或 `https://tokenhub.tencentmaas.com/v1`      | `hy4`、`hy4-flash`、`hy3`                         |
+| 小米 MiMo     | `xiaomi`   | `https://api.xiaomimimo.com/v1`（Token Plan 为 `https://token-plan-cn.xiaomimimo.com/v1`） | `mimo-v2.6-pro`、`mimo-v2.6-flash`               |
+
+换厂商时：把 `coder.yaml` 里的 `llm` 段整段替换。`examples/runtime.example.yaml` 第 2 节的 2.1~2.10 按同样的顺序给了 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元、小米、自建网关共 10 段可直接复制的写法——取消注释前先把主流程里那段 `llm:` 删掉，否则 YAML 重复键会被静默覆盖。
+
+各家的坑集中在地址路径和 Key 的配对：
+
+- **OpenAI：** `/v1` 必须带（漏了程序不会补）；`gpt-5.2` 属推理模型，程序会用 `developer` 角色，`gpt-5.2-chat-latest` 按 `system` 角色调用。
+- **DeepSeek：** `/v1` 可带可不带；`deepseek-chat` / `deepseek-reasoner` 已于 2026-07 下线，改用 `deepseek-v4-flash` / `deepseek-v4-pro`；`provider: deepseek` 时程序会显式关闭思考。
+- **Kimi：** 只填 `/v1`，不要填 `/anthropic`（Anthropic 协议）或 `/v1/responses`。
+- **豆包：** 路径是 `api/v3` 而不是 `v1`；用推理接入点时 `model` 填 `ep-` 开头的 ID；其它地域把 `cn-beijing` 换成对应地域。
+- **MiniMax：** 域名结尾是 `minimaxi.com`（不是 `api.minimax.chat`）；M2/M3 默认带思考，`timeout_seconds` 给足 300。
+- **Qwen：** `compatible-mode` 不能省；`https://dashscope.aliyuncs.com/api/v1` 是原生协议，不是 OpenAI 兼容入口。
+- **GLM：** Chat Completions 用 `api/paas/v4`；`api/v1` 是 Responses 协议、`api/anthropic` 是 Anthropic 协议。
+- **混元：** 两个地址二选一（混元兼容接口或 TokenHub 网关）；默认 5 个并发，排队时表现为「很慢」而不是报错。
+- **小米：** 按量付费的 `sk-` Key 配 `https://api.xiaomimimo.com/v1`，Token Plan 的 `tp-`/`ttp-` Key 配 `https://token-plan-cn.xiaomimimo.com/v1`，两者不能混搭。
+- **自建网关：** 写 `provider: generic`，避免地址里带 `deepseek` 被误判；网关不认 `response_format: json_object` 时加 `json_mode: false`。
+
+### 多数据库配置
+
+把 `database` 段整体换成 `databases` 映射，每个条目的字段与单库完全相同：
+
+```yaml
+databases:
+  sales:
+    source_id: sales            # 必须与键名相同
+    dialect: mysql
+    driver: pymysql
+    host: 10.0.0.11
+    port: 3306
+    database: sales
+    username: coder_reader
+    password: sales-password
+  dw:
+    source_id: dw               # 必须与键名相同
+    dialect: postgresql
+    driver: psycopg2
+    host: 10.0.0.12
+    port: 5432
+    database: warehouse
+    username: coder_reader
+    password: dw-password
+    schemas: [public, mart]
+```
+
+四条规则：
+
+1. **键名必须等于 `source_id`**，否则报 `Database key must equal its source_id`。这个键名会写进语义文件，也是 Web 界面里「数据主题」的标识。`--database` 取的也是它（上例是 `dw`），不是 `database` 字段里的 `warehouse`。
+2. **每个库各扫一份语义文件**，扫描时用 `--database` 指定：
+   ```bash
+   coder scan --config coder.yaml --database sales --output semantic.sales.yaml
+   coder scan --config coder.yaml --database dw    --output semantic.dw.yaml
+   ```
+   配了多个库时，不带 `--database` 的 `scan` 会报 `Choose a database`——这是刻意的，避免扫错库。
+3. **会话绑定哪个库由语义文件决定**：新建窗口时 `--semantic` 指向哪份文件，会话就绑哪个库；建立后不跨库切换。要换库必须用**一个没用过的窗口名**——对已有窗口传另一个库的语义文件会报 `Semantic file belongs to another database`，传同一个库的则会被忽略并提示。
+   ```bash
+   coder run "..." --config coder.yaml --semantic semantic.dw.yaml --window dw
+   ```
+4. **每个库的密码单独填**在各自条目里（上例是 `sales-password`、`dw-password`），不要多个库共用一个账号却只填一处。
+
+完整写法见 `examples/runtime.example.yaml` 第 1 节的「1.3 多个库」（取消注释前先删掉主流程里的 `database:` 段）。
 
 ## 项目结构
 
@@ -130,26 +484,28 @@ reports/              设计文档、测试记录、自检脚本
 content/              运行时工作区（会话、版本、记忆、事件）
 ```
 
-纳入版本控制的内容为 `src/`、`web/src/`、`examples/`、`reports/`（其中的构建产物与验证输出目录除外）与配置模板；`content/` 存放运行时数据，由 `.gitignore` 排除。
+纳入版本控制的内容为 `src/`、`web/src/`、`examples/` 与配置模板；`content/`（运行时数据）、`reports/`（本地设计文档与自检脚本）、`.runtime/`、`build/` 由 `.gitignore` 排除，克隆后不会存在，需自行生成。
 
 ## 命令参考
 
-| 命令              | 用途                  | 主要参数                                                                                                     |
-| --------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
-| `scan`          | 生成语义 YAML           | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--overwrite`                           |
-| `run`           | 建立窗口或继续提问           | `--window`（`--request` 时可省略）、`--semantic`、`--mode`、`--coding-profile`、`--language`、`--format`            |
-| `chat`          | 终端交互式多轮会话           | `--window`、`--semantic`；需 TTY                                                                            |
-| `resume`        | 提交澄清答复、审核计划、继续中断的操作 | `--request`（见 `examples/resume.request.json`）                                                            |
-| `status`        | 查询运行或会话状态           | `--run` / `--session`、`--events`、`--after-sequence`                                                      |
-| `cancel`        | 取消正在运行的操作           | `--run`                                                                                                  |
-| `debug`         | 只读执行 SQL            | `--sql-file` / `--session`、`--main` / `--range` / `--cte` / `--branch`、`--row-limit`、`--timeout-seconds` |
-| `history`       | 列举或读取历史版本           | `--session`、`--kind sql\|plan`、`--version`                                                               |
-| `restore`       | 恢复历史版本（生成新版本）       | `--session`、`--kind`、`--version`                                                                         |
-| `import`        | 从文件导入 SQL 或语义       | `--session`、`--kind`、`--input`                                                                           |
-| `export`        | 导出工作记录或产物           | `--record`（标识取自 `history`）/ `--artifact`、`--output`                                                      |
-| `recover`       | 异常终止后修复运行与记忆索引      | `--run` / `--memory-index`                                                                               |
-| `memory show`   | 查看业务记忆              | `--database`、`--type`、`--query`、`--history`、`--as-of`                                                    |
-| `memory forget` | 删除单条记忆              | `--id` / `--request`                                                                                     |
+`scan`、`run`、`chat`、`resume`、`debug` 必须给出 `--config coder.yaml`（或设环境变量 `CODER_CONFIG`）——数据库连接与模型端点都从它读。其余命令（`status`、`history`、`restore`、`import`、`export`、`recover`、`memory`）也可以用 `--workspace <目录>` 指向已有运行数据的目录。
+
+| 命令              | 用途                  | 主要参数                                                                                                                        |
+| --------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `scan`          | 生成语义 YAML           | `--output`（必填）、`--database`、`--schema`、`--table`、`--sample-rows`、`--overwrite`                                              |
+| `run`           | 建立窗口或继续提问           | `--window`（`--request` 时可省略）、`--semantic`、`--mode`、`--coding-profile`、`--language`、`--format`                               |
+| `chat`          | 终端交互式多轮会话           | `--window`、`--semantic`；需 TTY                                                                                               |
+| `resume`        | 提交澄清答复、审核计划、继续中断的操作 | `--request`（见 `examples/resume.request.json`）                                                                               |
+| `status`        | 查询运行或会话状态           | `--run` / `--session`、`--events`（仅 `--run` 下有效）、`--after-sequence`                                                          |
+| `cancel`        | 取消正在运行的操作           | `--run`                                                                                                                     |
+| `debug`         | 只读执行 SQL            | `--sql-file`（需配 `--semantic` 定库）/ `--session`、`--main` / `--range` / `--cte` / `--branch`、`--row-limit`、`--timeout-seconds` |
+| `history`       | 列举或读取历史版本           | `--session`、`--kind sql\|plan`、`--version`                                                                                  |
+| `restore`       | 恢复历史版本（生成新版本）       | `--session`、`--kind`、`--version`                                                                                            |
+| `import`        | 从文件导入 SQL 或语义       | `--session`、`--kind`、`--input`                                                                                              |
+| `export`        | 导出工作记录或产物           | `--record`（用 `history` 输出里的 `id`，不是 `reference_id`）/ `--artifact`、`--output`                                                |
+| `recover`       | 异常终止后修复运行与记忆索引      | `--run` / `--memory-index`                                                                                                  |
+| `memory show`   | 查看业务记忆              | `--database`、`--type`、`--query`、`--history`、`--as-of`                                                                       |
+| `memory forget` | 删除单条记忆              | `--id` / `--request`                                                                                                        |
 
 输出默认为 JSON（`chat` 为纯文本）。`--format jsonl` 下，`run` 与 `resume` 逐行输出事件，其余支持该开关的命令只输出最终结果行。
 
@@ -170,7 +526,7 @@ content/              运行时工作区（会话、版本、记忆、事件）
 
 Web 界面与 CLI 共用同一套 SDK，桥接进程经 SDK 与工作区存储同核心交互。
 
-前置条件：仓库根目录已存在语义文件（快速开始第 4 步生成的 `semantic.yaml`），新建会话时从中解析可用的数据主题；运行环境需 Node.js 18 或更高版本。
+前置条件：仓库根目录已存在语义文件（快速开始第 6 步生成的 `semantic.yaml`），其 `semantic_model.name` 必须等于配置里的 `source_id`（scan 默认已写好，不要手改；注意不是 `database` 字段），Web 端按该值匹配数据主题。运行环境需 Node.js 18 或更高版本。
 
 ```bash
 # 终端一：在已激活 .venv 的终端中启动桥接（常驻，前台运行）
@@ -194,14 +550,16 @@ cd web && npm run build                   # http://127.0.0.1:8777
 - **模型返回无法解析的决策时如何处理？** 先做本地结构修复（去多余括号、取首个完整对象、补齐缺失括号）；仍失败则携带原文与解析错误发起一次结构修复请求，只允许修正结构、不得改写内容。
 - **是否必须使用规划模式？** 不必。普通模式直接产出 SQL；规划模式适用于结构复杂或需事先确认口径的场景。
 - **多个数据库如何区分？** 以 `source_id` 区分，`databases` 的键名须与之一致；会话在创建时绑定其中之一，后续不跨库切换。
+- **怎么判断配置改对了没有？** 分两步：`coder scan` 只连数据库，过了说明库的配置没问题；再跑 `coder run`，过了说明模型端点也没问题。两处报错不会互相掩盖。
+- **换一个模型要改哪几行？** 只改 `llm` 段：`provider`、`base_url`、`model`、`api_key` 四个值。范本见[模型接入](#模型接入url协议与填写范本)。
+- **配置里能直接写密码吗？** 默认就是直接写（`password:` / `api_key:`），复制模板填完即可运行。`coder.yaml` 已被 `.gitignore` 排除；若要与他人共享同一份配置，再改用 `*_env` 指向环境变量或 `*_file` 指向单独文件。
 
 <br />
 
 ## 开发与验证
 
 ```bash
-# 后端自检（示例）
-python reports/json_decision_repair_check_20261122.py
+# 后端自检脚本在本地 reports/ 下（该目录不入库，克隆后没有），按需自行编写
 
 # 前端与桥接（分两个终端）
 cd web && python server/bridge.py --config ../coder.yaml --port 8777

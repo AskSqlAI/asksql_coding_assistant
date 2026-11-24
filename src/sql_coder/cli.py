@@ -147,6 +147,7 @@ def configuration(args, required=False):
 def dispatch(args):
     from .runtime import CoderApplication
     from .scanner import scan
+    from .semantic import SemanticCatalog
     if args.command=="debug" and args.sql_file and args.list_segments:
         if any((args.preview,args.cte,args.branch,args.range,args.main,args.params)) or any(
                 value is not None for value in (args.sql_version,args.row_limit,args.timeout_seconds)):
@@ -188,6 +189,14 @@ def dispatch(args):
             if existing:
                 request["session_id"]=existing["id"]
                 if args.semantic:
+                    # A session is bound to one database for its whole life. Ignoring a semantic
+                    # file that names another database would keep answering against the old one
+                    # while the caller believes it switched, so this is a hard stop.
+                    declared=SemanticCatalog.from_file(Path(args.semantic).resolve())
+                    bound=app.workspace.get("session",existing["id"])["binding"]["source_id"]
+                    if declared.source_id!=bound:
+                        raise ContractError("Semantic file belongs to another database",
+                                            declared=declared.source_id,expected=bound)
                     print(i18n.t("coder_window_semantic_ignored",args.language or "chinese",window=args.window),file=sys.stderr)
             elif args.semantic:
                 request["semantic_file"]=str(Path(args.semantic).resolve())

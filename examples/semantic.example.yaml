@@ -1,24 +1,37 @@
-version: "0.0.1"
+# Semantic file example — a hand-written minimal sample, only for understanding the shape or
+# dry-running commands from the docs.
+#
+# Notes:
+#   · For real use, generate the file with `coder scan` (it writes semantic_model.tables,
+#     grouped by table, plus database_type). Do not treat this file as a scan template.
+#   · This file uses the older `datasets` shape, which is still readable (legacy files).
+#   · semantic_model.name is how sessions and the web UI identify a "data subject"; it must
+#     equal the source_id in your configuration (not the `database` field). A scan writes it
+#     for you; when writing this file by hand, do not put the database name here.
+#     semantic_model.source_id decides which database to connect to and must exist in the config.
+#   · semantic_model.datasets[].source is written as schema.table; the model generates SQL from it.
+
+version: "0.0.1"                # semantic file format version, fixed at 0.0.1
 semantic_model:
-  name: demo
-  source_id: business
+  name: business                # data subject name, equal to source_id below
+  source_id: business           # which database: must be a source_id from the configuration
   description: Example only; replace with your database scan
   datasets:
-    - name: orders
-      source: main.orders
-      description: 订单
+    - name: orders              # table name in the semantic layer
+      source: main.orders       # actual schema.table in the database
+      description: orders
       fields:
-        - name: id
+        - name: id              # column name, must match the database
           type: INTEGER
           primary_key: true
           nullable: false
-          description: 订单编号
+          description: orders number
         - name: amount
           type: NUMERIC
           nullable: true
-          description: 订单金额
-      primary_key: [id]
-  relationships: []
-  metrics: []
-  terms: []
-  rules: []
+          description: orders amount
+      primary_key: [id]         # primary key columns; multiple: [id, tenant_id]
+  relationships: []             # table relationships; leave empty when unsure
+  metrics: []                   # metric definitions
+  terms: []                     # business terms
+  rules: []                     # query constraints

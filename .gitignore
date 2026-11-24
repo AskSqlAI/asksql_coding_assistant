@@ -9,12 +9,13 @@ reports/verification_output/
 build/
 reports/dist/
 runtime.private.yaml
+
+coder.yaml
 web/node_modules/
 web/dist/
 web/.vite/
 web/reports/
 
-# 运行时工作区（会话/版本/记忆/事件），不入库
 content/
 .trae/
 .workbuddy/

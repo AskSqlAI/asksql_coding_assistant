@@ -1,0 +1,298 @@
+# SQL Coder runtime configuration (single file)
+#
+# How to use:
+#   1. Copy this file to the repository root as coder.yaml (runtime.private.yaml works too;
+#      both names are already git-ignored):
+#        cp examples/runtime.example.yaml coder.yaml
+#   2. Change only the 9 fields marked [REQUIRED] (the defaults assume MySQL + DeepSeek);
+#      leave everything else as-is.
+#   3. Passwords and keys are written directly into this file (fields password / api_key), so a
+#      copied file runs as soon as the [REQUIRED] fields are filled in. The file is covered by
+#      .gitignore; do not commit it. Environment indirection is still supported if you prefer it:
+#      replace `password:` with `password_env: CODER_DB_PASSWORD`, and `api_key:` with
+#      `api_key_env: CODER_LLM_API_KEY`, then export those variables.
+#   4. Run `coder scan` to verify the database, then `coder run` to verify the model.
+#
+# Other database layouts: section 1.1-1.3, placed right below the database header.
+# Other model vendors: section 2.1-2.10, placed right below the llm header.
+#
+# Path rules:
+#   · Relative paths in this file (runtime.workspace, a SQLite path) resolve against the
+#     directory containing this file.
+#   · Command-line arguments (--output, --semantic, --input) resolve against your current
+#     working directory.
+
+version: 1                      # must be 1; any other value is rejected
+
+# ════════════════════════════════════════════════════════════════
+# 1. database: the business database to query
+#    Used only to read table structures and run read-only queries; sessions, versions and
+#    memory are written to runtime.workspace.
+# 1.x Switching databases
+#    How: delete (or comment out) the `database:` block below, then uncomment the layout you
+#    need. Never leave two `database:` / `databases:` keys — YAML does not raise on duplicate
+#    keys, the last one silently wins.
+# ════════════════════════════════════════════════════════════════
+
+# ── 1.1 PostgreSQL ────────────────────────────────────────────
+# Install the driver extra first: pip install -e ".[postgresql]"
+# database:
+#   source_id: business
+#   dialect: postgresql
+#   driver: psycopg2
+#   host: localhost
+#   port: 5432
+#   database: sales             # PostgreSQL: the database name
+#   username: coder_reader
+#   password: change-me
+#   schemas: [public]           # schemas to scan; omit it to scan `public` only (search_path is not read)
+#   connect_timeout_seconds: 10
+#   statement_timeout_seconds: 30
+
+# ── 1.2 SQLite (no account; the quickest way to run the whole flow) ──
+# Create a demo database first (writes demo.sqlite in the current directory, two tables, two rows):
+#   python -c "import sqlite3;db=sqlite3.connect('demo.sqlite');db.execute('create table customers(id integer primary key, name text)');db.execute('create table orders(id integer primary key, customer_id integer, amount numeric, status text, created_at text)');db.executemany('insert into customers(name) values(?)',[('Acme',),('Globex',)]);db.executemany('insert into orders(customer_id,amount,status,created_at) values(?,?,?,?)',[(1,120,'paid','2026-01-05'),(2,80,'new','2026-01-06')]);db.commit()"
+# database:
+#   source_id: business
+#   dialect: sqlite
+#   driver: sqlite3
+#   path: ./demo.sqlite         # relative to this file; the file must exist and contain tables
+#   connect_timeout_seconds: 10
+#   statement_timeout_seconds: 30
+
+# ── 1.3 Several databases ─────────────────────────────────────
+# Each key must equal that entry's source_id, otherwise: Database key must equal its source_id.
+# Scan one semantic file per database, naming the database with --database:
+#   coder scan --config coder.yaml --database sales --output semantic.sales.yaml
+#   coder scan --config coder.yaml --database dw    --output semantic.dw.yaml
+# The file passed to --semantic fixes the database for a session, and only when the window is
+# created; switching databases requires a window name that has never been used.
+# Set the password per database: each entry has its own password value.
+# databases:
+#   sales:
+#     source_id: sales
+#     dialect: mysql
+#     driver: pymysql
+#     host: 10.0.0.11
+#     port: 3306
+#     database: sales
+#     username: coder_reader
+#     password: sales-password
+#   dw:
+#     source_id: dw
+#     dialect: postgresql
+#     driver: psycopg2
+#     host: 10.0.0.12
+#     port: 5432
+#     database: warehouse
+#     username: coder_reader
+#     password: dw-password
+#     schemas: [public, mart]
+#     statement_timeout_seconds: 60
+
+# ════════════════════════════════════════════════════════════════
+database:
+  source_id: sales-mysql        # [REQUIRED] name of this database inside the project; your choice
+                                #   (e.g. sales, crm-prod). It is written into the semantic file and
+                                #   is the key under `databases`; renaming requires a new scan.
+  dialect: mysql                # mysql / postgresql / sqlite; must match driver
+  driver: pymysql               # pymysql for mysql, psycopg2 for postgresql, sqlite3 for sqlite
+  host: 127.0.0.1               # [REQUIRED] database host; 127.0.0.1 locally, the console address for cloud
+  port: 3306                    # [REQUIRED] port; MySQL defaults to 3306 and is often remapped in the cloud
+  database: sales               # [REQUIRED] database name (not a table). For PostgreSQL this is the
+                                #   database name; schemas go in `schemas`.
+  username: coder_reader        # [REQUIRED] read-only account; create a dedicated one with SELECT only
+  password: change-me           # [REQUIRED] the account password, written directly.
+                                 #   password_env / password_file also work when you prefer indirection.
+  charset: utf8mb4              # character set; use utf8mb4 for Chinese content
+  connect_timeout_seconds: 10   # connection timeout (seconds); 30 for public networks
+  statement_timeout_seconds: 30 # per-statement time limit (seconds); raise it for large scans
+
+# ════════════════════════════════════════════════════════════════
+# 2. llm: the model endpoint (OpenAI Chat Completions protocol)
+#    base_url stops at the prefix the vendor documents; the program appends /chat/completions:
+#      right: https://api.deepseek.com        wrong: https://api.deepseek.com/chat/completions
+#      right: https://api.openai.com/v1       wrong: https://api.openai.com (no /v1; nothing adds it)
+# 2.x Switching model vendors
+#    How: delete (or comment out) the `llm:` block below, then uncomment one block from 2.1-2.10.
+#    Likewise never leave two top-level `llm:` keys — the last one silently wins.
+#
+#    provider values: openai / deepseek / kimi / doubao / qwen / glm / minimax / hunyuan /
+#                     xiaomi / generic
+#    aliases: moonshot (=kimi), ark (=doubao), dashscope (=qwen), zhipu (=glm),
+#             tencent (=hunyuan), mimo (=xiaomi), openai_compatible (=generic)
+#
+#    The program never turns a vendor's deep reasoning on by itself: provider only decides how
+#    DeepSeek is told to disable thinking, and which request role OpenAI reasoning models use.
+#    Every other vendor follows its own default, so models that reason by default start slower.
+#    Model names follow the 2026-11 official lists — check your console as vendors iterate;
+#    the shape of base_url is stable.
+# ════════════════════════════════════════════════════════════════
+
+# ── 2.1 OpenAI ────────────────────────────────────────────────
+# Console: platform.openai.com -> API keys. /v1 is mandatory; nothing adds it for you.
+# gpt-5.2 is a reasoning model and uses the developer role; gpt-5.2-chat-latest is a chat model.
+# llm:
+#   protocol: chat_completions
+#   provider: openai
+#   base_url: https://api.openai.com/v1
+#   model: gpt-5.2
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 180
+
+# ── 2.2 DeepSeek (the default in this file) ───────────────────
+# Console: platform.deepseek.com -> API keys. https://api.deepseek.com/v1 is also accepted.
+# With provider: deepseek the program explicitly disables thinking (planning needs no trace).
+# deepseek-chat / deepseek-reasoner were retired in July 2026; use the v4 names.
+# llm:
+#   protocol: chat_completions
+#   provider: deepseek
+#   base_url: https://api.deepseek.com
+#   model: deepseek-v4-flash
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 120
+
+# ── 2.3 Kimi (Moonshot) ───────────────────────────────────────
+# Console: platform.moonshot.cn -> API keys.
+# Do not use /anthropic (Anthropic protocol) or /v1/responses (Responses API).
+# llm:
+#   protocol: chat_completions
+#   provider: kimi
+#   base_url: https://api.moonshot.cn/v1
+#   model: kimi-k2.6
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 180
+
+# ── 2.4 Doubao (Volcengine Ark) ───────────────────────────────
+# Console: console.volcengine.com/ark -> API keys; enable the model first.
+# The path is api/v3, not v1. `model` takes a model id or an inference endpoint id (ep-xxxxxxxx).
+# llm:
+#   protocol: chat_completions
+#   provider: doubao
+#   base_url: https://ark.cn-beijing.volces.com/api/v3
+#   model: doubao-seed-2-1-pro-260915
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 180
+
+# ── 2.5 MiniMax ───────────────────────────────────────────────
+# Console: platform.minimaxi.com -> interface keys. The host ends in minimaxi.com.
+# M2/M3 reason by default and return the first token slowly; allow timeout_seconds: 300.
+# llm:
+#   protocol: chat_completions
+#   provider: minimax
+#   base_url: https://api.minimaxi.com/v1
+#   model: MiniMax-M2.7
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 300
+
+# ── 2.6 Qwen (Alibaba Cloud Bailian) ──────────────────────────
+# Console: bailian.console.aliyun.com -> API-KEY management.
+# `compatible-mode` is mandatory; dashscope.aliyuncs.com/api/v1 is the native protocol, not this one.
+# llm:
+#   protocol: chat_completions
+#   provider: qwen
+#   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+#   model: qwen3.8-max
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 180
+
+# ── 2.7 GLM (Zhipu) ───────────────────────────────────────────
+# Console: open.bigmodel.cn -> API keys.
+# Chat Completions lives under api/paas/v4; api/v1 is the Responses protocol and returns 404 here.
+# llm:
+#   protocol: chat_completions
+#   provider: glm
+#   base_url: https://open.bigmodel.cn/api/paas/v4
+#   model: glm-5
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 180
+
+# ── 2.8 Hunyuan HY (Tencent) ──────────────────────────────────
+# Console: Tencent Cloud TokenHub -> API key.
+# Two hosts, pick one: the Hunyuan compatible endpoint, or the TokenHub gateway (one key
+# reaches other models too). Hunyuan allows five concurrent requests by default, so queuing
+# looks like slowness rather than an error.
+# llm:
+#   protocol: chat_completions
+#   provider: hunyuan
+#   base_url: https://api.hunyuan.cloud.tencent.com/v1
+#   model: hy4
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 300
+
+# ── 2.9 Xiaomi MiMo ───────────────────────────────────────────
+# Console: platform.xiaomimimo.com -> API keys.
+# Pay-as-you-go: api.xiaomimimo.com/v1 with an sk- key. Token Plan:
+# token-plan-cn.xiaomimimo.com/v1 with a tp-/ttp- key. The two key types are not
+# interchangeable — key and host must belong to the same service.
+# llm:
+#   protocol: chat_completions
+#   provider: xiaomi
+#   base_url: https://api.xiaomimimo.com/v1
+#   model: mimo-v2.6-pro
+#   api_key: sk-replace-with-your-key
+#   timeout_seconds: 180
+
+# ── 2.10 Self-hosted gateways / local models (vLLM, Ollama, one-api, new-api) ──
+# Set provider: generic explicitly, so a `deepseek` in the URL is not mistaken for DeepSeek.
+# Add json_mode: false when the gateway rejects response_format: json_object.
+# llm:
+#   protocol: chat_completions
+#   provider: generic
+#   base_url: http://127.0.0.1:8000/v1
+#   model: your-model
+#   api_key: sk-replace-with-your-key
+#   json_mode: false
+#   timeout_seconds: 120
+
+# ════════════════════════════════════════════════════════════════
+llm:
+  protocol: chat_completions    # fixed value; this is the only protocol implemented
+  provider: deepseek            # recommended: vendor id, decides how vendor-private parameters
+                                #   are sent. One of deepseek / openai / kimi / doubao / qwen / glm /
+                                #   minimax / hunyuan / xiaomi / generic (aliases in section 2)
+  base_url: https://api.deepseek.com   # [REQUIRED] prefix only, never append /chat/completions
+  model: deepseek-v4-flash      # [REQUIRED] model name, exactly as your account exposes it (case-sensitive)
+  api_key: sk-replace-with-your-key   # [REQUIRED] the API key, written directly.
+                                #   api_key_env also works when you prefer environment indirection.
+  timeout_seconds: 120          # per-call time limit (seconds); 180-300 for models that reason by default
+  # json_mode: true             # default true; set false when the endpoint rejects response_format: json_object
+
+# ════════════════════════════════════════════════════════════════
+# 3. runtime: local workspace
+# ════════════════════════════════════════════════════════════════
+runtime:
+  workspace: ./content          # sessions, versions, events and memory; created when missing
+  language: chinese             # output language: chinese / english
+  mode: ordinary                # ordinary writes SQL directly; plan drafts a query plan for approval
+  coding_profile: general       # general, or sp for stored procedures and complex scripts
+
+# ════════════════════════════════════════════════════════════════
+# 4. memory: business memory (leave as-is on the first run)
+# ════════════════════════════════════════════════════════════════
+memory:
+  enabled: true                 # when off, no definitions are stored or injected
+  project_id: sales             # memory partition; single database: align with source_id;
+                                #   several databases: one project name, separated by source_id
+  actor_id: local-user          # actor identity recorded with each memory entry
+  timezone: Asia/Shanghai       # dates inside memory are interpreted in this zone
+
+# ════════════════════════════════════════════════════════════════
+# 5. data_access: read-only and result limits (leave as-is)
+# ════════════════════════════════════════════════════════════════
+data_access:
+  sampling_enabled: false       # true lets the model sample real rows; keep false on production
+  max_rows: 100                 # maximum rows returned by one query
+  max_result_bytes: 1048576     # maximum result size in bytes (1 MB)
+
+# ════════════════════════════════════════════════════════════════
+# 6. scan: parameters for generating the semantic file (affects `coder scan` only)
+# ════════════════════════════════════════════════════════════════
+scan:
+  reader:
+    sample_size: 2000           # rows sampled per table to infer enums and value distributions; 0 disables
+  generator:
+    language: english           # language of the descriptions written into the semantic file
+  knowledge: {}                 # extraction heuristics; leave empty for defaults. Add keys only when
+                                #   you need to override them; defaults live in
+                                #   src/sql_coder/extraction/knowledge.py
