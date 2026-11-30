@@ -107,10 +107,10 @@ def _scan_events(sql):
         i += 1
     return events
 
-def _has_sql_token(text):
-    """Return True if text contains anything besides whitespace/comments."""
-    n = len(text)
-    i = 0
+def _sql_token_start(text, start=0, end=None):
+    """Locate the next non-trivia character without changing source offsets."""
+    n = len(text) if end is None else end
+    i = start
     in_line_comment = in_block_comment = False
     while i < n:
         ch = text[i]
@@ -136,9 +136,21 @@ def _has_sql_token(text):
             i += 2
             continue
         if not ch.isspace():
-            return True
+            return i
         i += 1
-    return False
+    return n
+
+def _has_sql_token(text):
+    """Return True if text contains anything besides whitespace/comments."""
+    return _sql_token_start(text) < len(text)
+
+def _first_word(text):
+    """The first word of text, lowercased, skipping leading comments and whitespace."""
+    start = _sql_token_start(text)
+    end = start
+    while end < len(text) and (text[end].isalnum() or text[end] == "_"):
+        end += 1
+    return text[start:end].lower()
 
 def _match_close_paren(events, open_index):
     """Given index of an open-paren event, return index of its matching close event."""
@@ -237,6 +249,25 @@ def _find_cte_references(text, cte_map):
             i += 1
     return [name for name in cte_map if name in hits]
 
+def _strip_leading_comments(text):
+    """Drop comments in front of a CTE name.
+
+    The chunk between two CTEs starts right after the previous comma, so a comment above the
+    next definition lands at its head. Keeping it would make the name unreachable through
+    `debug --cte`, since callers copy the name from `--list-segments`.
+    """
+    text = text.lstrip()
+    while True:
+        if text.startswith("--"):
+            _, newline, rest = text.partition("\n")
+            text = rest.lstrip() if newline else ""
+            continue
+        if text.startswith("/*"):
+            end = text.find("*/")
+            text = "" if end < 0 else text[end + 2:].lstrip()
+            continue
+        return text
+
 def _parse_cte_body(sql, events, body_start, body_end):
     """Parse CTE definitions located within [body_start, body_end)."""
     cte_segments = []
@@ -251,6 +282,7 @@ def _parse_cte_body(sql, events, body_start, body_end):
         if k > 0:
             chunk_start = bounds[k] + 1  # skip the separating comma
         chunk_end = bounds[k + 1]
+        chunk_start = _sql_token_start(sql, chunk_start, chunk_end)
         chunk = sql[chunk_start:chunk_end]
         if not chunk.strip():
             continue
@@ -263,14 +295,12 @@ def _parse_cte_body(sql, events, body_start, body_end):
         if as_ev is None:
             continue
         # name part = text before 'as'; strip a trailing column-list group "name (a, b)"
-        name_raw = sql[chunk_start:as_ev["pos"]].strip()
+        name_raw = _strip_leading_comments(sql[chunk_start:as_ev["pos"]].strip())
         name = name_raw
         open_paren_pos = name_raw.find("(")
         if open_paren_pos >= 0:
             name = name_raw[:open_paren_pos].strip()
         name = name.strip().lstrip()
-        if name.lower().startswith("recursive"):
-            name = name[9:].strip()
         if not name:
             continue
         # body: first '(' event after the 'as' keyword
@@ -291,16 +321,20 @@ def _parse_cte_body(sql, events, body_start, body_end):
         cte_segments.append({
             "name": name,
             "name_span": [chunk_start, as_ev["pos"]],
+            "has_column_list": open_paren_pos >= 0,
             "body_start": body_start_pos,
             "body_end": body_end_pos,
             "span": [span_start, span_end],
             "sql": sql[body_start_pos:body_end_pos],
+            # The declaration as written: rebuilding from this keeps a column list and the
+            # original spacing instead of re-serialising "name AS (body)".
+            "definition": sql[span_start:span_end],
         })
     return cte_segments
 
 def scan_sql_segments(sql):
     """Analyze the top-level structure of sql into cte/union/main segments with spans."""
-    sql = (sql or "").strip()
+    sql = str(sql or "")
     events = _scan_events(sql)
     kw_events = [ev for ev in events if ev["type"] == "kw"]
 
@@ -311,8 +345,12 @@ def scan_sql_segments(sql):
 
     # WITH RECURSIVE must be kept when the cte sql is rebuilt
     is_recursive = False
+    with_end = with_kw["end"] if with_kw else 0
     if with_kw:
-        is_recursive = sql[with_kw["end"]:].lstrip()[:9].lower() == "recursive"
+        recursive_start = _sql_token_start(sql, with_end)
+        is_recursive = _first_word(sql[recursive_start:]) == "recursive"
+        if is_recursive:
+            with_end = recursive_start + len("recursive")
 
     main_select = None
     for ev in kw_events:
@@ -321,10 +359,11 @@ def scan_sql_segments(sql):
             break
 
     cte_segments = []
-    if with_kw and main_select:
-        cte_segments = _parse_cte_body(sql, events, with_kw["end"], main_select["pos"])
+    if with_kw:
+        cte_segments = _parse_cte_body(sql, events, with_end,
+                                       main_select["pos"] if main_select else len(sql))
 
-    main_start = main_select["pos"] if main_select else 0
+    main_start = main_select["pos"] if main_select else (len(sql) if with_kw else 0)
     main_span = [main_start, len(sql)]
 
     union_segments = []
@@ -360,46 +399,46 @@ def scan_sql_segments(sql):
         "union_segments": union_segments,
         "main_span": main_span,
         "is_recursive": is_recursive,
+        "with_span": [with_kw["pos"], with_end] if with_kw else None,
+        "source_sql": sql,
     }
 
 def resolve_debug_target(segments, sel_start, sel_end, sql_len):
     """Map a selection span to the structural target to debug.
 
-    The selected fragment is the test subject: the whole query runs only when
-    the selection covers it; a partial selection inside a plain SELECT is
-    debugged as-is (raw), otherwise it is rejected.
+    Only a selection that fully covers one or more CTE declarations targets those CTEs; any
+    other range stays exactly as selected. Treating a fragment inside a CTE body as "the CTE"
+    hid the part the user was actually looking at.
     """
     sel_start = max(0, int(sel_start))
     sel_end = min(sql_len, int(sel_end))
     if sel_end <= sel_start:
         sel_start, sel_end = 0, sql_len
 
+    if sel_start == 0 and sel_end == sql_len:
+        return {"target_type": "main_query"}
+
+    sql = segments["source_sql"]
     ctes = segments["cte_segments"]
-    unions = segments["union_segments"]
-    main_start = segments["main_span"][0]
+    hits = [c for c in ctes if c["span"][0] < sel_end and c["span"][1] > sel_start]
+    cursor = _sql_token_start(sql, sel_start, sel_end)
+    with_span = segments["with_span"]
+    if with_span and cursor == with_span[0]:
+        cursor = _sql_token_start(sql, with_span[1], sel_end)
+    elif cursor < sel_end and sql[cursor] == ",":
+        cursor = _sql_token_start(sql, cursor + 1, sel_end)
+    for cte in hits:
+        start, end = cte["span"]
+        if cursor != start or end > sel_end:
+            break
+        cursor = _sql_token_start(sql, end, sel_end)
+        if cursor < sel_end and sql[cursor] == ",":
+            cursor = _sql_token_start(sql, cursor + 1, sel_end)
+    else:
+        if hits and cursor == sel_end:
+            return {"target_type": "cte", "target_names": [c["name"] for c in hits]}
 
-    covers_whole = sel_start <= main_start + 1 and sel_end >= sql_len
-    touches_main = sel_end > main_start
-    cte_hits = [c for c in ctes if c["span"][0] < sel_end and c["span"][1] > sel_start]
-
-    if not touches_main and cte_hits:
-        return {"target_type": "cte", "target_names": [c["name"] for c in cte_hits]}
-
-    if touches_main:
-        if covers_whole:
-            return {"target_type": "main_query"}
-        if unions:
-            branch_hits = [b for b in unions if b["span"][0] < sel_end and b["span"][1] > sel_start]
-            if branch_hits:
-                return {"target_type": "union_branch", "target_indexes": [b["index"] for b in branch_hits]}
-        # partial selection inside the main query of a WITH statement runs the
-        # whole query, because the main query depends on the CTE definitions
-        if ctes:
-            return {"target_type": "main_query"}
-        # partial selection inside a plain SELECT -> debug only the selection
-        return {"target_type": "raw", "text": None}
-
-    return {"target_type": "raw", "text": None}
+    return {"target_type": "raw"}
 
 def _cte_dependency_closure(cte_map, names):
     """Return the ordered list of ctes (original order) needed to run target cte(s)."""
@@ -421,8 +460,15 @@ def _cte_dependency_closure(cte_map, names):
     return sorted(visited, key=lambda x: order[x])
 
 def _build_with_sql(cte_map, needed, target_name, select_sql=None, recursive=False):
-    defs = ", ".join(f"{name} AS ({cte_map[name]['sql']})" for name in needed)
+    defs = ",\n".join(cte_map[name]["definition"] for name in needed)
     if select_sql is None:
         select_sql = f"SELECT * FROM {target_name}"
-    # a recursive cte only works when the keyword is kept
-    return f"{'WITH RECURSIVE' if recursive else 'WITH'} {defs}\n{select_sql}"
+    local = scan_sql_segments(select_sql) if _first_word(select_sql) == "with" else None
+    recursive = recursive or bool(local and local["is_recursive"])
+    header = "WITH RECURSIVE" if recursive else "WITH"
+    if local:
+        # The selected query brings its own WITH: splice the dependencies in instead of
+        # producing two WITH headers.
+        start, end = local["with_span"]
+        return f"{select_sql[:start]}{header} {defs},\n{select_sql[end:]}"
+    return f"{header} {defs}\n{select_sql}"

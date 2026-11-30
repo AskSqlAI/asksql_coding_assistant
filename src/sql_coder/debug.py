@@ -1,7 +1,37 @@
 from pathlib import Path
 from .errors import ContractError
 from .segments import (scan_sql_segments, resolve_debug_target, _cte_dependency_closure,
-                       _build_with_sql, _find_cte_references)
+                       _build_with_sql, _find_cte_references, _first_word)
+
+
+def _selection_target(sql, start, end, segments, mapping):
+    """The standalone SQL for a selected range.
+
+    A selected query inside a script/procedure is already runnable: it must not borrow
+    definitions from a surrounding statement that is not a query. Inside a query, the fragment
+    is rebuilt with the CTEs visible before it, so a partial selection runs exactly the part the
+    user selected instead of the whole statement.
+    """
+    fragment = sql[start:end]
+    head = _first_word(fragment)
+    if head not in ("select", "with"):
+        raise ContractError("Only SELECT statements can be debugged", head=head or "empty")
+    if _first_word(sql) not in ("select", "with"):
+        return {"name": "selection", "sql": fragment}
+    visible = {name: cte for name, cte in mapping.items()
+               if cte["span"][1] <= start or
+               (segments["is_recursive"] and cte["body_start"] <= start < cte["body_end"])}
+    local = scan_sql_segments(fragment) if head == "with" else None
+    local_names = {cte["name"].lower() for cte in local["cte_segments"]} if local else set()
+    external = {name: cte for name, cte in visible.items() if name.lower() not in local_names}
+    refs = _find_cte_references(fragment, external)
+    needed = _cte_dependency_closure(visible, refs)
+    if any(name.lower() in local_names for name in needed):
+        raise ContractError("Selected WITH query shadows a required upstream CTE", names=needed)
+    if needed:
+        fragment = _build_with_sql(visible, needed, None, select_sql=fragment,
+                                   recursive=segments["is_recursive"])
+    return {"name": "selection", "sql": fragment}
 
 
 def build_targets(sql, *, ctes=None, branches=None, selection=None, main=False, results="last"):
@@ -27,12 +57,10 @@ def build_targets(sql, *, ctes=None, branches=None, selection=None, main=False, 
         target = resolve_debug_target(segments, first, last, len(sql))
         if target["target_type"] == "cte":
             ctes = target["target_names"]
-        elif target["target_type"] == "union_branch":
-            branches = [n+1 for n in target["target_indexes"]]
         elif target["target_type"] == "main_query":
             main = True
         else:
-            return [{"name": "selection", "sql": sql[first:last]}]
+            return [_selection_target(sql, first, last, segments, mapping)]
     if ctes:
         unknown = set(ctes)-set(mapping)
         if unknown:
