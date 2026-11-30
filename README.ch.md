@@ -42,11 +42,9 @@ English version: [README.md](README.md)
 
 **不适用：** 无可用 SQL 数据库的场景；仅需一次性临时查询的场景。
 
-**支持范围：** MySQL、PostgreSQL；模型侧为任意兼容 Chat Completions 的端点，已给出 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元与小米 MiMo 的填写范本，自建网关同样可用。
+**支持范围：** MySQL、PostgreSQL and SQLite；模型侧为任意兼容 Chat Completions 的端点，已给出 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元与小米 MiMo 的填写范本，自建网关同样可用。
 
 ## 快速开始
-
-本节假设你没用过本项目，也没配过类似的工具。按顺序做完即可跑通，全程约 20 分钟。每步末尾都写了「怎么确认这步成功了」；某步失败时先跳到[常见错误排查](#常见错误排查)，按报错原文找原因。
 
 ### 第 0 步：准备三样东西
 
@@ -171,7 +169,7 @@ cp examples/runtime.example.yaml coder.yaml
 | `port`                      | 端口                      | MySQL `3306`，PostgreSQL `5432`；以实际为准                                           |
 | `database`                  | 库名                      | MySQL：填数据库/schema 名；PostgreSQL：填**数据库名**（schema 另外用 `schemas` 指定）；SQLite 不填这一项 |
 | `username`                  | 账号                      | 第 2 步建的只读账号                                                                    |
-| `password`                  | 密码                      | 直接填这个账号的密码。也支持改用 `password_env: 变量名` 或 `password_file: ./db.pwd`（三选一，不要同时写）      |
+| `password`                  | 密码                      | 直接填这个账号的密码。也支持改用 `password_env: 变量名` 或 `password_file: ./db.pwd`（三选一，不要同时写）    |
 | `charset`                   | 字符集（MySQL）              | 中文库用 `utf8mb4`                                                                 |
 | `schemas`                   | 要扫描的 schema（PostgreSQL） | 如 `[public]` 或 `[public, mart]`                                                |
 | `connect_timeout_seconds`   | 建连超时                    | 默认 10；跨公网可给 30                                                                 |
@@ -181,15 +179,14 @@ SQLite 不用 host/port/username，改填 `path: ./demo.sqlite`（相对配置�
 
 **llm 段（必填，指模型端点）**
 
-| 字段                | 含义         | 怎么填                                                                                                                                          |
-| ----------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `protocol`        | 接口协议       | 只能填 `chat_completions`，没有第二个可选值                                                                                                              |
-| `provider`        | 厂商标识（可选）   | 决定厂商私有参数怎么传。`deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`；不填则按地址和模型名自动判断         |
-| `base_url`        | 模型服务地址     | 照抄[模型接入](#模型接入url协议与填写范本)表格里那一列。**不要带 `/chat/completions`**，程序会自己拼；`/v1` 该有的地方（OpenAI、Kimi、Qwen、MiniMax、混元、小米）一个字都不能少，DeepSeek 的 `/v1` 可带可不带 |
-| `model`           | 模型名        | 必须与账号下可用的模型完全一致，区分大小写                                                                                                                        |
-| `api_key`         | 密钥          | 直接填 `sk-` 开头的密钥。也支持改用 `api_key_env: 变量名`（二选一）                                                                                    |
-| `timeout_seconds` | 单次调用时长上限   | 默认 120；默认带思考的模型（MiniMax、GLM、混元）建议 180\~300                                                                                                   |
-| `json_mode`       | 是否要求结构化输出  | 默认 `true`；个别网关不支持 `response_format: json_object` 时改成 `false`                                                                                 |
+| 字段                | 含义        | 怎么填                                                                                                                                          |
+| ----------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider`        | 厂商标识（可选）  | 决定厂商私有参数怎么传。`deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`；不填则按地址和模型名自动判断         |
+| `base_url`        | 模型服务地址    | 照抄[模型接入](#模型接入url协议与填写范本)表格里那一列。**不要带 `/chat/completions`**，程序会自己拼；`/v1` 该有的地方（OpenAI、Kimi、Qwen、MiniMax、混元、小米）一个字都不能少，DeepSeek 的 `/v1` 可带可不带 |
+| `model`           | 模型名       | 必须与账号下可用的模型完全一致，区分大小写                                                                                                                        |
+| `api_key`         | 密钥        | 直接填 `sk-` 开头的密钥。也支持改用 `api_key_env: 变量名`（二选一）                                                                                                |
+| `timeout_seconds` | 单次调用时长上限  | 默认 120；默认带思考的模型（MiniMax、GLM、混元）建议 180\~300                                                                                                   |
+| `json_mode`       | 是否要求结构化输出 | 默认 `true`；个别网关不支持 `response_format: json_object` 时改成 `false`                                                                                 |
 
 `provider` 也接受几个更常见的别名：`moonshot`（=kimi）、`ark`（=doubao）、`dashscope`（=qwen）、`zhipu`（=glm）、`tencent`（=hunyuan）、`mimo`（=xiaomi）、`openai_compatible`（=generic）。
 
@@ -210,7 +207,6 @@ SQLite 不用 host/port/username，改填 `path: ./demo.sqlite`（相对配置�
 | `memory.timezone`        | 记忆时区   | 如 `Asia/Shanghai`                                             |
 
 ### 第 6 步：验证数据库（只连库，不调模型）
-
 
 ```bash
 coder scan --config coder.yaml --output semantic.yaml
@@ -326,10 +322,9 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 | 报错或现象                                                          | 原因                                                                                                                    | 处理                                                                                   |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `Provide --config or CODER_CONFIG`                             | 命令没带 `--config`                                                                                                       | 补上 `--config coder.yaml`，或设环境变量 `CODER_CONFIG`                                       |
-| `KeyError: 'CODER_LLM_API_KEY'` / `'CODER_DB_PASSWORD'`        | 只有改用 `*_env` 写法时才会出现：环境变量没设、名字拼错，或换了新终端                                                                               | 对照 yaml 里的 `*_env` 值重新设置，`echo` 验证；或改回直接写 `password:` / `api_key:`                          |
-| `Access denied` / HTTP 401，且凭据看着没填 | 还在用模板里的占位值（`change-me`、`sk-replace-with-your-key`）                                                                 | 填真实密码与 Key                                                                                  |
-| `Missing llm configuration fields`                             | llm 段缺 `protocol` / `base_url` / `model`                                                                              | 补全这三个必填项                                                                             |
-| `Only chat_completions is implemented`                         | `protocol` 填了别的值                                                                                                      | 改成 `chat_completions`                                                                |
+| `KeyError: 'CODER_LLM_API_KEY'` / `'CODER_DB_PASSWORD'`        | 只有改用 `*_env` 写法时才会出现：环境变量没设、名字拼错，或换了新终端                                                                               | 对照 yaml 里的 `*_env` 值重新设置，`echo` 验证；或改回直接写 `password:` / `api_key:`                   |
+| `Access denied` / HTTP 401，且凭据看着没填                             | 还在用模板里的占位值（`change-me`、`sk-replace-with-your-key`）                                                                    | 填真实密码与 Key                                                                           |
+| `Missing llm configuration fields`                             | llm 段缺 `base_url` / `model`                                                                              | 补全这两个必填项                                                                             |
 | `Unsupported llm.provider`                                     | `provider` 不在支持列表                                                                                                     | 按报错里给出的 `supported` 列表改，或直接删掉该行                                                      |
 | `runtime config version must be 1`                             | 文件头 `version` 不是 1                                                                                                    | 改成 `version: 1`                                                                      |
 | HTTP 404，或 `model not found`                                   | `base_url` 多写了 `/chat/completions`、路径前缀不对（漏了 `compatible-mode`、填了 `/api/v1` 而非 `/api/paas/v4`），或 `model` 名不在账号下/拼写不一致 | 按[模型接入](#模型接入url协议与填写范本)的表格逐字核对地址与模型名                                                |
@@ -355,11 +350,7 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 
 `llm` 段只有一件事要理解：**填哪一家的地址、填到哪一级**。下面把这两件事拆开说清。
 
-### protocol：说的是接口协议，不是厂商
-
-`protocol` 描述请求走哪条接口路径，当前**只有一个合法值** `chat_completions`（对应 OpenAI 的 `POST /chat/completions`）。填 `openai`、`responses`、`anthropic` 都会直接报 `Only chat_completions is implemented`。
-
-厂商之间的差异不写在 `protocol` 里，而写在下面的 `provider`。
+本程序只实现 OpenAI Chat Completions 一种接口（`POST /chat/completions`），`llm` 段不再提供协议字段：请求地址由下面的 `base_url` 决定，厂商差异由 `provider` 表达。
 
 ### provider：说的是厂商，决定厂商私有参数怎么传
 
@@ -385,7 +376,7 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 
 由程序自动识别和处理的部分：
 
-- **`/chat/completions`** —— 自动追加，你不要写；这就是 `protocol: chat_completions` 的含义。
+- **`/chat/completions`** —— 自动追加，你不要写；本程序只走这一条接口路径。
 - **结尾多余的 `/`** —— 自动去掉（`https://api.deepseek.com/v1/` 可用，但建议不带斜杠）。
 - **`/responses`、`/messages`、`/anthropic`、`/embeddings`** —— 属于别的协议，本项目不走这些入口，写进去只会 404。
 - **`?api-version=...` 之类的查询串** —— 不支持，只填纯净地址。
@@ -540,6 +531,8 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 # 或构建后由桥接直接托管，无需终端二
 cd web && npm run build                   # http://127.0.0.1:8777
 ```
+
+“无需终端二”是指不用再开前端开发服务器：`npm run build` 会把前端编译到 `web/dist/`，桥接进程对 `/ask/` 以外的路径直接托管该目录下的静态文件（找不到时回落到 `index.html`），所以只保留终端一的桥接、浏览器打开 `http://127.0.0.1:8777` 就能使用完整界面。代价是没有热更新——改动前端代码后必须重新执行 `npm run build`；仍在改界面时请用上面两个终端的开发方式。
 
 界面提供 SQL 编辑与格式化、对话式生成与修改、澄清卡片、计划审核、版本历史与恢复、只读结果表格、差异复核、会话列表与创建（“数据主题”对应配置中的数据库）。
 

@@ -5,6 +5,8 @@ __pycache__/
 .runtime/
 *.sqlite*
 .env
+coder.env
+.scratch/
 reports/verification_output/
 build/
 reports/dist/
@@ -21,3 +23,5 @@ content/
 .workbuddy/
 reports/
 
+
+runtime.spider2.yaml

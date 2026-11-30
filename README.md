@@ -46,8 +46,6 @@ General-purpose assistants fail on data tasks in three recurring ways: they re-e
 
 ## Quick start
 
-This section assumes you have never used the project and have not configured a similar tool before. Follow it in order; it takes about 20 minutes. Every step ends with how to confirm it worked — if one fails, jump to [Troubleshooting](#troubleshooting) and match the error text.
-
 ### Step 0: three things to prepare
 
 | Need | Requirement | Notes |
@@ -153,7 +151,6 @@ cp examples/runtime.example.yaml coder.yaml
 - **Credentials are plaintext:** the password and API key sit directly in `coder.yaml`, which `.gitignore` excludes. To share one file, switch `password:`/`api_key:` to `password_env:`/`api_key_env:` and export the variables.
 - **Path rule (the usual trap):** relative paths inside the file (`runtime.workspace`, a SQLite `path`) resolve against **the configuration file's directory**; command-line arguments (`--output`, `--semantic`, `--input`) resolve against **your current directory**. The template writes `./content`, which lands on `<repo>/content` once copied to the root.
 - **A `--request` JSON follows a third rule:** its `semantic_file` and `sql_file` resolve against `runtime.workspace`, not the current directory.
-- **File name and git:** `coder.yaml` and `runtime.private.yaml` are both excluded by `.gitignore`, so either name keeps plaintext credentials out of the repository. The docs use `coder.yaml` for the examples.
 
 **Shell syntax (Windows users):** the commands below use bash. In PowerShell, line continuation is a backtick (`` ` ``), not `\`; `cp` becomes `Copy-Item`; and `<...>` placeholders must be replaced before pasting — angle brackets are reserved characters in PowerShell.
 
@@ -184,7 +181,6 @@ SQLite needs no host/port/username; it uses `path: ./demo.sqlite` instead, resol
 
 | Field | Meaning | How to fill |
 | --- | --- | --- |
-| `protocol` | Interface protocol | Only `chat_completions`; there is no second value |
 | `provider` | Vendor identifier (optional) | Chooses how vendor-private parameters are sent: `deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`. Omit it and the vendor is inferred from the URL and model name |
 | `base_url` | Model service address | Copy the column from [Model endpoints](#model-endpoints-url-protocol-and-templates). **Never append `/chat/completions`** — the program adds it. Prefixes such as `/v1`, `/v3`, `/compatible-mode/v1` must be included where the table shows them; nothing is added or removed for you |
 | `model` | Model name | Must match a model available to your account exactly, case included |
@@ -211,7 +207,6 @@ The program **never turns a vendor's deep reasoning on by itself**. `provider` a
 | `memory.timezone` | Memory time zone | e.g. `Asia/Shanghai` |
 
 ### Step 6: verify the database (database only, no model call)
-
 
 ```bash
 coder scan --config coder.yaml --output semantic.yaml
@@ -330,8 +325,7 @@ Read the error class first: `ContractError` is a configuration mistake, `ModelEr
 | `Provide --config or CODER_CONFIG` | No `--config` on the command | Add `--config coder.yaml`, or set `CODER_CONFIG` |
 | `KeyError: 'CODER_LLM_API_KEY'` / `'CODER_DB_PASSWORD'` | Only with the `*_env` style: variable unset, misspelled, or lost with a new terminal | Match the `*_env` names exactly and verify with `echo`, or go back to `password:` / `api_key:` |
 | `Access denied` / HTTP 401 with credentials that look filled in | The template placeholders (`change-me`, `sk-replace-with-your-key`) were left unchanged | Put in the real password and key |
-| `Missing llm configuration fields` | `protocol`, `base_url` or `model` absent | Add the three required fields |
-| `Only chat_completions is implemented` | Another `protocol` value | Set `chat_completions` |
+| `Missing llm configuration fields` | `base_url` or `model` absent | Add the two required fields |
 | `Unsupported llm.provider` | `provider` not recognised | Use a value from the `supported` list in the message, or delete the line |
 | `runtime config version must be 1` | `version` at the top is not 1 | Set `version: 1` |
 | HTTP 404 or `model not found` | `/chat/completions` included in `base_url`, a wrong path prefix (missing `compatible-mode`, `api/v1` instead of `api/paas/v4`), or a `model` name absent from the account / misspelled | Compare both address and model name against the table in [Model endpoints](#model-endpoints-url-protocol-and-templates) |
@@ -357,11 +351,7 @@ Read the error class first: `ContractError` is a configuration mistake, `ModelEr
 
 The `llm` section only asks two things: which vendor's address to call, and how deep that address goes.
 
-### `protocol` names the interface, not the vendor
-
-`protocol` says which HTTP path the request uses, and `chat_completions` is the **only** accepted value (OpenAI's `POST /chat/completions`). `openai`, `responses` or `anthropic` fail with `Only chat_completions is implemented`.
-
-Vendor differences do not belong in `protocol`; they go into `provider`.
+This project implements OpenAI Chat Completions only (`POST /chat/completions`), so the `llm` section has no protocol field: the address comes from `base_url`, and vendor differences are expressed by `provider` below.
 
 ### `provider` names the vendor and decides how the "thinking" switch is sent
 
@@ -383,7 +373,7 @@ The program calls through the OpenAI SDK, which appends `/chat/completions` to `
 
 Handled by the program, so you must not write them:
 
-- **`/chat/completions`** — appended automatically; this is what `protocol: chat_completions` means.
+- **`/chat/completions`** — appended automatically; this project only uses that one path.
 - **A trailing `/`** — stripped (`https://api.deepseek.com/v1/` works, but leave it off).
 - **`/responses`, `/messages`, `/anthropic`, `/embeddings`** — other protocols; this project never uses those entries.
 - **Query strings such as `?api-version=...`** — unsupported; supply a clean address.
@@ -546,6 +536,8 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 # Or build once and let the bridge serve it; terminal 2 is not needed
 cd web && npm run build                   # http://127.0.0.1:8777
 ```
+
+"Terminal 2 is not needed" means the frontend dev server can be skipped: `npm run build` compiles the frontend into `web/dist/`, and the bridge serves that directory directly for every path other than the `/ask/` API (falling back to `index.html`), so the bridge alone in terminal 1 is enough to open the full interface at `http://127.0.0.1:8777`. The trade-off is no hot reload — rerun `npm run build` after editing frontend code; keep both terminals while you are still changing the UI.
 
 The interface provides SQL editing and formatting, conversational generation and modification, clarification cards, plan review, version history and restoration, read-only result tables, diff review, and session listing and creation (the "subject" corresponds to a configured database).
 
