@@ -104,6 +104,8 @@ class Bridge:
             "phase": phase,
             "active_run_id": active["id"] if active else "",
             "last_change": self.last_change(repository, sql_version),
+            # Prefills the regenerate dialog with the first question; empty for imported windows.
+            "origin": session.get("origin") or {},
             "created_at": window["created_at"],
             "updated_at": self.updated_at(window, session, repository),
             "steps": self.steps(session),
@@ -312,6 +314,26 @@ class Bridge:
         session = self.app.workspace.get("session", window["session_id"])
         pending = session.get("pending")
         request, mode = self.build_request(session, pending, body)
+        self._run_and_stream(request, session, write, mode=mode)
+
+    def regenerate(self, window_id, body, write):
+        """Wipe the window, then stream the rerun — or just report the empty window.
+
+        The reset itself is synchronous and returns the request to run, so the rerun shares the
+        one execution path (and therefore the same events) as any other message.
+        """
+        action = body.get("action") or "rerun"
+        outcome = self.app.regenerate(window_id, action=action, question=body.get("question"))
+        session = self.app.workspace.get("session", outcome["session_id"])
+        write({"type": "run.reset", "sequence": 1, "window_id": window_id,
+               "action": action, "deleted": outcome["deleted"]})
+        if not outcome["request"]:
+            write({"type": "run.completed", "sequence": 2, "status": "completed",
+                   "pending": None, "phase": self.phase(session, None), "sql_version": 0})
+            return
+        self._run_and_stream(outcome["request"], session, write, start=1)
+
+    def _run_and_stream(self, request, session, write, mode="run", start=0):
         events = queue.Queue()
         finished = threading.Event()
         result = {}
@@ -333,7 +355,7 @@ class Bridge:
         self.app.event_sink = sink
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
-        sequence = 0
+        sequence = start
         while True:
             try:
                 _, event = events.get(timeout=0.2)
@@ -357,10 +379,14 @@ class Bridge:
             write({"type": "hook.required", "sequence": sequence + 1, "run_id": response.get("run_id", ""),
                    "checkpoint": checkpoint, "phase": self.phase(session, checkpoint)})
             sequence += 1
-        write({"type": "run.waiting" if checkpoint else "run.completed",
-               "sequence": sequence + 1, "run_id": response.get("run_id", ""),
+        kind = ("run.waiting" if checkpoint else
+                "run.partial" if response.get("status") == "partial" else
+                "run.cancelled" if response.get("status") == "cancelled" else "run.completed")
+        write({"type": kind, "sequence": sequence + 1, "run_id": response.get("run_id", ""),
                "pending": checkpoint, "phase": self.phase(session, checkpoint),
-               "sql_version": response.get("sql_version")})
+               "status": response.get("status"),
+               "sql_version": response.get("sql_version"),
+               "error": response.get("error", ""), "error_code": response.get("error_code", "")})
 
     def persist_options(self, session, body):
         mode = body.get("mode")
@@ -520,6 +546,8 @@ def make_handler(bridge, dist):
                         return self.send_json(bridge.debug(window_id, self.body()))
                     if rest == ["messages"] and method == "POST":
                         return self.stream(window_id, self.body())
+                    if rest == ["regenerate"] and method == "POST":
+                        return self.stream_regenerate(window_id, self.body())
                     if len(rest) == 3 and rest[0] == "runs" and rest[2] == "cancel":
                         return self.send_json(bridge.app.cancel(rest[1]))
                     if len(rest) == 2 and rest[0] == "runs" and method == "GET":
@@ -532,6 +560,12 @@ def make_handler(bridge, dist):
                 return self.send_json({"error": str(error)}, 400)
 
         def stream(self, window_id, body):
+            self.sse(lambda write: bridge.stream(window_id, body, write))
+
+        def stream_regenerate(self, window_id, body):
+            self.sse(lambda write: bridge.regenerate(window_id, body, write))
+
+        def sse(self, run):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
@@ -547,7 +581,7 @@ def make_handler(bridge, dist):
                     pass
 
             with STREAM_LOCK:
-                bridge.stream(window_id, body, write)
+                run(write)
 
         def serve_static(self, path):
             if not dist.exists():

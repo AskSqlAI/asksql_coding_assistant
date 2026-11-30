@@ -345,6 +345,12 @@
   "coder_cmd_fix_desc": "根据要求或验证错误修复 SQL",
   "coder_page_history": "历史",
   "coder_page_new_chat": "新建会话",
+  "coder_page_regenerate": "重新开始",
+  "coder_page_regenerate_title": "重新开始这个窗口",
+  "coder_page_regenerate_hint": "对话、历史版本和本窗口写过的口径都会被清除，无法恢复。",
+  "coder_page_regenerate_question": "第一个问题",
+  "coder_page_regenerate_rerun": "用这个问题重跑",
+  "coder_page_regenerate_blank": "清空编辑器",
   "coder_page_copy_sql": "复制 SQL",
   "coder_page_current_sql": "当前 SQL",
   "coder_page_saving": "保存中…",
@@ -404,7 +410,6 @@
   "coder_err_PLAN_APPROVAL_CONTAINS_EDITS": "批准消息不能包含修改内容，请先更新并审核计划。",
   "coder_err_PLAN_REVISION_PENDING": "计划修改尚未完成，请先更新计划再审核。",
   "coder_err_PLAN_REVIEW_VERSION_CHANGED": "计划审核版本已变化，请刷新后重新审核。",
-  "coder_err_PLAN_SCOPE_CHANGED_REQUIRES_REPLAN": "请求改变了已审核口径，请先更新计划并重新审核。",
   "coder_err_PLAN_NOT_APPROVED": "当前计划尚未批准或已变化。",
   "coder_err_RESTORE_SELECTOR_REQUIRED": "请指定要恢复的版本。",
   "coder_err_RESTORE_KIND_INVALID": "恢复类型无效，请指定 SQL 或计划。",
@@ -501,5 +506,8 @@
   "coder_list_version": "版本",
   "coder_list_updated": "更新时间",
   "sql_coder_progress_state_pending": "等待中",
-  "sql_coder_clarify_title": "需要澄清"
+  "sql_coder_clarify_title": "需要澄清",
+  "coder_err_CODER_BLOCKED": "本轮未能完成，原因见对话；当前 SQL 已保留。",
+  "coder_err_SQL_AUTOCOMMIT_FAILED": "本轮 SQL 未能提交，当前版本已保留。",
+  "coder_err_CODER_COMPLETION_RETRY_EXHAUSTED": "本轮任务尚未完成，连续纠正后仍无法继续。"
 }

@@ -345,6 +345,12 @@
   "coder_cmd_fix_desc": "Fix SQL from the stated requirement or a validation error",
   "coder_page_history": "History",
   "coder_page_new_chat": "New session",
+  "coder_page_regenerate": "Start over",
+  "coder_page_regenerate_title": "Start this window over",
+  "coder_page_regenerate_hint": "The conversation, every SQL version and the definitions this window wrote will be cleared. This cannot be undone.",
+  "coder_page_regenerate_question": "First question",
+  "coder_page_regenerate_rerun": "Re-run with this question",
+  "coder_page_regenerate_blank": "Clear the editor",
   "coder_page_copy_sql": "Copy SQL",
   "coder_page_current_sql": "Current SQL",
   "coder_page_saving": "Saving…",
@@ -404,7 +410,6 @@
   "coder_err_PLAN_APPROVAL_CONTAINS_EDITS": "An approval may not contain modifications; update and review the plan first.",
   "coder_err_PLAN_REVISION_PENDING": "The plan revision is still pending; update the plan before approving.",
   "coder_err_PLAN_REVIEW_VERSION_CHANGED": "The reviewed plan version changed; refresh and review again.",
-  "coder_err_PLAN_SCOPE_CHANGED_REQUIRES_REPLAN": "The request changes approved scope; update and review the plan first.",
   "coder_err_PLAN_NOT_APPROVED": "The current plan is not approved or has changed.",
   "coder_err_RESTORE_SELECTOR_REQUIRED": "Specify the version to restore.",
   "coder_err_RESTORE_KIND_INVALID": "Invalid restore kind; specify SQL or plan.",
@@ -501,5 +506,8 @@
   "coder_list_version": "Version",
   "coder_list_updated": "Updated",
   "sql_coder_progress_state_pending": "Pending",
-  "sql_coder_clarify_title": "Clarification required"
+  "sql_coder_clarify_title": "Clarification required",
+  "coder_err_CODER_BLOCKED": "This round could not be completed; the reason is in the conversation. The current SQL has been kept.",
+  "coder_err_SQL_AUTOCOMMIT_FAILED": "The SQL could not be committed. The current version has been kept.",
+  "coder_err_CODER_COMPLETION_RETRY_EXHAUSTED": "This task is unfinished after repeated completion corrections."
 }

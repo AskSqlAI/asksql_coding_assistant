@@ -14,6 +14,7 @@
       <div class="header-actions">
         <LanguageSwitcher />
         <NButton size="small" :disabled="!current || busy" @click="openHistory">{{ $t('coder_page_history') }}</NButton>
+        <NButton size="small" :disabled="!current || busy" @click="openRegenerate">{{ $t('coder_page_regenerate') }}</NButton>
         <NButton size="small" @click="createVisible = true">{{ $t('coder_page_new_chat') }}</NButton>
       </div>
     </header>
@@ -91,6 +92,23 @@
       </div>
     </NModal>
 
+    <NModal v-model:show="regenerateVisible" preset="card" :title="$t('coder_page_regenerate_title')"
+      class="coder-modal" :style="modalStyle">
+      <div class="modal-body">
+        <p>{{ $t('coder_page_regenerate_hint') }}</p>
+        <NInput v-model:value="regenerateQuestion" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }"
+          :placeholder="$t('coder_page_regenerate_question')" />
+        <div class="modal-row">
+          <NButton :disabled="busy || !regenerateQuestion.trim()" :loading="submitting" @click="runRegenerate('rerun')">
+            {{ $t('coder_page_regenerate_rerun') }}
+          </NButton>
+          <NButton quaternary type="error" :disabled="busy || submitting" @click="runRegenerate('blank')">
+            {{ $t('coder_page_regenerate_blank') }}
+          </NButton>
+        </div>
+      </div>
+    </NModal>
+
     <CreateWorkspace v-model:show="createVisible" :source-id="current?.source_id"
       :before-create="saveHandEditsBeforeCreate" @created="onWorkspaceCreated" />
   </div>
@@ -100,7 +118,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ArrowBack } from '@vicons/ionicons5'
-import { NButton, NIcon, NModal, NSelect, useMessage } from 'naive-ui'
+import { NButton, NIcon, NInput, NModal, NSelect, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { format as formatSql } from 'sql-formatter'
 import { barSpans, countPending, reviewBlocks, userEditedLines } from '@/utils/sqlReview.js'
@@ -136,6 +154,8 @@ const mode = ref('ordinary')
 const codingProfile = ref('general')
 const databases = ref([])
 const historyVisible = ref(false)
+const regenerateVisible = ref(false)
+const regenerateQuestion = ref('')
 const revisions = ref([])
 const historyId = ref(null)
 const revisionDetail = ref(null)
@@ -365,6 +385,40 @@ const sendMessage = async (content, extra = {}) => {
   }
 }
 
+const openRegenerate = () => {
+  regenerateQuestion.value = current.value?.origin?.question || ''
+  regenerateVisible.value = true
+}
+
+// 重新开始是"同一窗口回到首个问题之前"：先清掉本地视图，再按事件流重建，
+// 否则旧消息和被删掉的草稿会残留在界面上。
+const runRegenerate = async (action) => {
+  if (!current.value || busy.value) return
+  const windowId = current.value.id
+  regenerateVisible.value = false
+  submitting.value = true
+  Object.assign(stream, createStreamState())
+  Object.assign(stream.steps, {})
+  editorSql.value = ''
+  validation.value = null
+  validationError.value = ''
+  resultsVisible.value = false
+  exitReview()
+  controller = new AbortController()
+  try {
+    await streamRequest(`/sql_coder/workspaces/${windowId}/regenerate`,
+      { action, question: regenerateQuestion.value }, (event) => {
+        applyEvent(stream, event, current.value)
+      }, controller.signal)
+  } catch (error) {
+    if (!disposed) stream.error = error.message
+  } finally {
+    submitting.value = false
+    stream.streaming = false
+    if (!disposed) await loadWorkspace(windowId)
+  }
+}
+
 const sendClarification = async (reply) => {
   if (reply.hook_id !== current.value?.pending?.hook_id) {
     stream.error = t('coder_chat_clarification_changed')
@@ -394,7 +448,8 @@ const monitorRun = async (runId) => {
         Object.assign(stream.steps, current.value.steps || {})
         stream.streaming = false
         stream.terminal = true
-        stream.terminalType = status.status === 'cancelled' ? 'run.cancelled' : 'run.completed'
+        stream.terminalType = status.status === 'cancelled' ? 'run.cancelled'
+          : status.status === 'partial' ? 'run.partial' : 'run.completed'
         stream.runId = ''
       }
       return
@@ -622,6 +677,7 @@ onBeforeUnmount(() => {
   border: 1px solid #e6eaf2; border-radius: 10px; font-size: 12px; line-height: 1.65; white-space: pre-wrap;
   overflow-wrap: anywhere; }
 .modal-body .n-button { align-self: flex-start; }
+.modal-row { display: flex; gap: 8px; }
 @media (max-width: 900px) {
   .page-header { flex-wrap: wrap; }
   .workspace { flex-direction: column; overflow: auto; }

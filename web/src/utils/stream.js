@@ -99,13 +99,16 @@ export const applyEvent = (state, event, workspace) => {
       workspace.sql_version = version
       state.changeCommitted = true
     }
-  } else if (['run.waiting', 'run.completed', 'run.cancelled', 'run.failed'].includes(event.type)) {
+  } else if (['run.waiting', 'run.completed', 'run.partial', 'run.cancelled', 'run.failed'].includes(event.type)) {
     state.streaming = false
     state.terminal = true
     state.terminalType = event.type
     state.progress = ''
     state.draft = null
     state.error = event.error || ''
+    // The view renders `coder_err_<code>`; without this the code never reaches it and every
+    // status falls back to the raw text (which a partial round no longer carries).
+    state.errorCode = event.error_code || ''
     workspace.active_run_id = ''
     if (event.phase) workspace.phase = event.phase
     if (event.type === 'run.waiting') {
