@@ -114,6 +114,12 @@ def _coerce_plan_payload(result):
     return result
 
 
+def _action_tool(value):
+    """The tool an object decides on, or None when it carries no structured action."""
+    action = value.get("action") if isinstance(value, dict) else None
+    return action.get("tool") if isinstance(action, dict) else None
+
+
 def _decode_decision(raw_text, error):
     """Parse one planner decision, repairing the two shapes models actually return.
 
@@ -130,12 +136,30 @@ def _decode_decision(raw_text, error):
             pass
     if "Extra data" in str(error):
         try:
-            value, _ = json.JSONDecoder().raw_decode(raw_text)
+            value, end = json.JSONDecoder().raw_decode(raw_text)
         except (json.JSONDecodeError, ValueError):
-            value = None
+            return None
         # A prefix that carries no decision is a stray summary, not this step's decision.
-        if isinstance(value, dict) and ("action" in value or "output" in value):
-            return value
+        if not isinstance(value, dict) or not ("action" in value or "output" in value):
+            return None
+        leftover = raw_text[end:].strip()
+        if leftover and leftover.strip("}],\n\r\t "):
+            # A second complete object is ignorable only when it repeats the same decision: the
+            # rewrite prompt asks for "the same decision again", and the model sometimes appends it
+            # instead of fixing the text. Two *different* decisions are ambiguous, so the text goes
+            # back through the repair instead of the first one being chosen silently.
+            try:
+                repeat, repeat_end = json.JSONDecoder().raw_decode(leftover)
+            except (json.JSONDecodeError, ValueError):
+                return None
+            if not isinstance(repeat, dict) or leftover[repeat_end:].strip("}],\n\r\t "):
+                return None
+            first, second = _action_tool(value), _action_tool(repeat)
+            if first and second and first != second:
+                return None
+            if not value.get("action") and repeat.get("action"):
+                value = repeat
+        return value
     repaired = close_unbalanced_json(raw_text)
     if repaired is not None:
         try:
@@ -149,9 +173,7 @@ class ModelClient:
     """User-configured Chat Completions transport over the OpenAI SDK; no request retries."""
     def __init__(self, config, token=None, log=None):
         self.config, self.token, self.log = config, token, log
-        self.values = config.require("llm","protocol","base_url","model")
-        if self.values["protocol"] != "chat_completions":
-            raise ContractError("Only chat_completions is implemented")
+        self.values = config.require("llm","base_url","model")
         self.model = str(self.values["model"])
         self.base_url = str(self.values["base_url"]).rstrip("/")
         self.provider = self._provider()

@@ -17,7 +17,7 @@ from .files import publish_text
 from .i18n import i18n
 
 
-COMMANDS=("scan","chat","run","resume","status","cancel","debug","history","restore","import","export","recover","memory show","memory forget")
+COMMANDS=("scan","chat","run","resume","regenerate","status","cancel","debug","history","restore","import","export","recover","memory show","memory forget")
 
 
 def parser():
@@ -51,6 +51,13 @@ def parser():
         p.add_argument("--language",choices=("chinese","english"))
     p=command("resume")
     p.add_argument("--request",required=True)
+    p=command("regenerate")
+    p.add_argument("--window",required=True)
+    p.add_argument("--request")
+    action=p.add_mutually_exclusive_group()
+    action.add_argument("--blank",action="store_true",help="wipe the window without re-running its first question")
+    action.add_argument("--question",help="question for the rerun; defaults to this window's first question")
+    p.add_argument("--keep-memory",action="store_true",help="keep the business definitions this window wrote")
     p=command("status")
     selector=p.add_mutually_exclusive_group(required=True)
     selector.add_argument("--run")
@@ -155,8 +162,8 @@ def dispatch(args):
         from .runtime import read_text
         from .segments import scan_sql_segments
         return scan_sql_segments(read_text(args.sql_file))
-    config=configuration(args,args.command in ("run","resume","chat","scan","debug"))
-    if args.format=="jsonl" and args.command not in ("run","resume","scan","debug","recover"):
+    config=configuration(args,args.command in ("run","resume","chat","regenerate","scan","debug"))
+    if args.format=="jsonl" and args.command not in ("run","resume","regenerate","scan","debug","recover"):
         raise ContractError("This command does not support jsonl")
     if args.command=="scan":
         if args.sample_rows is not None and args.sample_rows<0:
@@ -206,6 +213,21 @@ def dispatch(args):
         return app.run(request)
     if name=="resume":
         return app.resume(request_file(args.request))
+    if name=="regenerate":
+        window=app.window_by_name(args.window)
+        if window is None:
+            raise ContractError(f"Window '{args.window}' does not exist",code="WINDOW_NOT_FOUND")
+        body=request_file(args.request) if args.request else {}
+        if body and any((args.blank,args.question,args.keep_memory)):
+            raise ContractError("--request cannot be combined with --blank/--question/--keep-memory")
+        outcome=app.regenerate(window["id"],
+            action=body.get("action") or ("blank" if args.blank else "rerun"),
+            question=body.get("question") if body else args.question,
+            keep_memory=bool(body.get("keep_memory") or args.keep_memory))
+        request=outcome.pop("request")
+        # A rerun is an ordinary run once the window is clean; the caller starts it here so the
+        # CLI keeps one execution path (and one event stream) for both.
+        return {**outcome,**app.run(request)} if request else outcome
     if name=="chat":
         return chat(app,args)
     if name=="status":

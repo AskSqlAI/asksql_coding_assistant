@@ -28,6 +28,16 @@ class SmartAgent:
             step = await self.planner.plan_next_step(user_question, None, history, {},
                                                      self.memory_manager, output_lang=context.get("output_lang"))
             if step.action is None:
+                # A no-action step is a claim that the turn is over, so the policy judges it
+                # before the run can end. A rejection is another observation for the next
+                # decision, exactly like a failed tool.
+                rejected = await self.policy.before_finish(step, history)
+                if rejected is not None:
+                    step.observation = rejected
+                    history.append(step)
+                    if self.save_history:
+                        self.save_history(history)
+                    continue
                 return {"completed": True, "final_answer": step.completion_message_md}
             tool_name, args = step.action["tool"], step.action["args"]
             if on_event:
@@ -44,6 +54,11 @@ class SmartAgent:
                     tool = self.tools[tool_name]
                     observation = await tool.execute(**args)
                 except CoderError as error:
+                    if error.code == "CODER_COMPLETION_RETRY_EXHAUSTED":
+                        # The completion budget running out is this run's outcome, not another
+                        # observation: converting it would reset the streak and the loop would
+                        # later die with a generic step-limit failure instead of the real reason.
+                        raise
                     # Original Coder domain decisions remain visible to its planner.
                     # Transport, storage and programming exceptions are not converted.
                     observation = {"status": "error", "code": error.code, "error": str(error), "params": error.params}

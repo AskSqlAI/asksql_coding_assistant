@@ -248,6 +248,8 @@ class SessionRepository:
                 revision["origin"] = context.commit_provenance.get("origin", "generated")
             self.workspace.put("revision",key,revision,db)
             session["versions"][kind]=version
+            # An artifact is progress: the next clarification (if any) starts a new budget.
+            session["clarification_rounds"]=0
             self.workspace.put("session",self.session_id,session,db)
             extension="sql" if kind=="sql" else "md"
             folder = "plans" if kind == "plan" else kind
@@ -265,7 +267,13 @@ class SessionRepository:
 
     def wait_clarification(self, questions, context, checkpoint=None):
         checkpoint["questions"]=questions
-        return self.set_pending(checkpoint,context)
+        saved=self.set_pending(checkpoint,context)
+        # One clarification per workspace without an artifact behind it: the counter survives the
+        # run, so a resumed run continues the same budget instead of asking again from zero.
+        session=self.session()
+        session["clarification_rounds"]=int(session.get("clarification_rounds") or 0)+1
+        self.workspace.put("session",self.session_id,session)
+        return saved
 
     def set_pending(self, checkpoint, context):
         checkpoint.update(session_id=self.session_id,operation_kind="coder",version=1)

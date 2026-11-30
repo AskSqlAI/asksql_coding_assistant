@@ -222,6 +222,10 @@ class MemoryCoordinator:
                         # if row["type"] not in allowed or not self.visible(row, turn_scope):
                         #     raise ContractError("Invalid memory type or scope")
                         row["scope"] = {**row.get("scope", {}), **{k: turn_scope[k] for k in ("project_id", "source_id")}}
+                        # Who wrote this version last. `origin_window_id` only names the creator, so
+                        # an edit from another window is invisible without this field — and
+                        # regenerate has to be able to undo exactly what a window wrote.
+                        row["last_window_id"] = turn["window_id"]
                         self.workspace.internal_path(row["path"])
                         rows[(collection, key)] = row
                         items.append({"collection": collection, "logical_id": row["logical_id"], "record_id": key, "op": op})
@@ -393,6 +397,39 @@ class MemoryCoordinator:
         key = f"{entry['window_id']}:{entry['day']}"
         self.workspace.put("daily_file",key,{"id":key, "window_id":entry["window_id"],
             "day":entry["day"],"path":entry["path"],"version":4})
+
+    def purge_window(self, window_id):
+        """Delete every memory record this window added or last edited.
+
+        Regenerate means "this conversation never happened", so a definition it wrote must go:
+        leaving it behind lets the wrong premise survive in another medium. Records are removed
+        without a `forgotten` tombstone — a tombstone refuses re-adding the same logical_id, which
+        is the opposite of starting over. There is no content history to roll back to, so a record
+        created elsewhere and edited here disappears rather than reverting; `--keep-memory` is the
+        conservative alternative.
+        """
+        with self.workspace.lock("memory"):
+            targets = [record for kind in ("memory", "artifact") for record in self.workspace.rows(kind)
+                       if record.get("origin_window_id") == window_id
+                       or record.get("last_window_id") == window_id]
+            ids = {record["id"] for record in targets}
+            for record in targets:
+                if record.get("path"):
+                    self.workspace.internal_path(record["path"]).unlink(missing_ok=True)
+                self.workspace.delete(record["collection"], record["id"])
+                self.workspace.delete("reference", record["id"])
+            for support in self.workspace.rows("memory_support"):
+                if support["target_id"] in ids:
+                    self.workspace.internal_path(support["path"]).unlink(missing_ok=True)
+                    self.workspace.delete("memory_support", support["id"])
+                    self.workspace.delete("reference", support["id"])
+            for item in self.workspace.rows("outbox"):
+                if item.get("record_id") in ids:
+                    self.workspace.delete("outbox", item["id"])
+        for database in {record.get("scope", {}).get("source_id") for record in targets}:
+            if database in self.config.databases:
+                self.summary(database)
+        return {"status": "completed", "purged": sorted(ids)}
 
     def supports_for(self, records, known_at=None, scope=None):
         scope = scope or self.scope()

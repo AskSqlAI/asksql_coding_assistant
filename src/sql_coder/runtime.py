@@ -3,6 +3,8 @@ from contextlib import contextmanager, ExitStack
 from dataclasses import asdict, fields
 from pathlib import Path
 from types import SimpleNamespace
+import json
+import logging
 import os
 import sqlite3
 from .store import Workspace, SessionRepository, identity, now, dumps
@@ -13,13 +15,16 @@ from .model import ModelClient
 from .database import DatabaseAdapter, readonly_query
 from .control import CancellationToken
 from .errors import ContractError
-from .core.sql_coder_engine import CoderContext, CoderAgentSession, CoderCancelled
-from .core.sql_coder_contracts import normalize_coder_answers, merge_confirmed
+from .core.sql_coder_engine import CoderContext, CoderAgentSession, CoderCancelled, latest_uncommitted_draft
+from .core.sql_coder_contracts import CoderError, normalize_coder_answers, merge_confirmed
 from .core.sql_coder_hooks import build_coder_hook_registry
 from .core.sql_coder_profiles import resolve_target
 from .agent.step import Step
 from .debug import build_targets
+from .i18n import i18n
 from .segments import scan_sql_segments
+
+logger = logging.getLogger(__name__)
 
 
 def read_text(path):
@@ -118,13 +123,16 @@ class CoderApplication:
         self.check_binding(session)
         return session
 
-    def window_session_by_name(self, name):
+    def window_by_name(self, name):
         name=window_name(name)
         windows=[w for w in self.workspace.rows("window") if w["name"]==name]
         if not windows:
             return None
-        window=max(windows,key=lambda w:(w["created_at"],w["id"]))
-        return self.window_session(window["id"])
+        return max(windows,key=lambda w:(w["created_at"],w["id"]))
+
+    def window_session_by_name(self, name):
+        window=self.window_by_name(name)
+        return self.window_session(window["id"]) if window else None
 
     def check_binding(self, session):
         name=session["binding"]["source_id"]
@@ -152,6 +160,16 @@ class CoderApplication:
         context.output_lang=session["language"]
         context.sampling_enabled=self.config.data.get("data_access",{}).get("sampling_enabled",False)
         context.conversation=session["conversation"]
+        context.has_sql=bool(context.current_sql)
+        # The session owns the clarification budget; a stored context may lag behind it.
+        context.clarification_rounds=int(session.get("clarification_rounds") or 0)
+        # Per-run scratch: a refusal recorded in an earlier run must not block this one.
+        context.pending_implementation={}
+        context.compose_notice={}
+        # Both describe this turn only. A stored context keeps them for the audit trail of that
+        # turn, so a new run must clear them instead of inheriting the last answer.
+        context.turn_deliverable=""
+        context.reply_verdict=""
         context.target=resolve_target(context.current_sql,context.sql_version,{})
         return context
 
@@ -245,13 +263,28 @@ class CoderApplication:
             instruction=(session["context"]["instruction"] if request.get("action")=="continue" else request.get("instruction",""))
             if not isinstance(instruction,str):
                 raise ContractError("instruction must be a string")
+            # The first question is the only thing that survives a reset: regenerate re-asks it
+            # after the log and every version are wiped. Later turns must not overwrite it.
+            if (submission_kind=="run" and instruction and not session.get("origin")
+                    and not session.get("conversation") and not session.get("versions")):
+                session["origin"]={"question":instruction,"mode":session.get("mode","ordinary")}
+                self.workspace.put("session",session["id"],session)
             run_id=run["id"]
             context=self.context(session,run_id,instruction)
             if request.get("action")!="continue":
                 context.committed=False
+            if submission_kind=="run" and request.get("action")!="continue":
+                # Drafts belong to the turn that wrote them. Carrying last turn's uncommitted
+                # drafts into a new question made the delivery guard ask the model to commit
+                # work the user had already moved past.
+                context.outputs={}
             context.request_intent=request.get("request_intent","auto")
             if context.request_intent not in ("auto","sql_fix","sql_explain"):
                 raise ContractError("Unknown request_intent")
+            # What the interrupted turn promised the user survives the clarification: the answer
+            # to a question must not turn a SQL change into an explanation.
+            if pending and pending.get("hook_type")=="coder_clarification":
+                context.turn_deliverable=pending.get("turn_deliverable","")
             messages={}
             turn = None
             repository=SessionRepository(self.workspace,session["id"],run_id)
@@ -300,6 +333,14 @@ class CoderApplication:
                         context.resume_from_hook={"hook_id": pending["hook_id"], "hook_type": pending["hook_type"]}
                         if resolved.status=="cancelled":
                             await emit("hook.cancelled", {"checkpoint_id":pending["hook_id"]})
+                            # A cancelled review used to end silently: the plan stayed on screen
+                            # and the user could not tell whether it was still valid.
+                            cancelled_id=identity("message")
+                            text=i18n.t("coder_msg_plan_cancelled",context.output_lang)
+                            await emit("message.start", {"message_id": cancelled_id})
+                            await emit("message.delta", {"message_id": cancelled_id, "text": text})
+                            await emit("message.end", {"message_id": cancelled_id, "artifact": None,
+                                                       "temporary": False})
                             self.finish_run(run_id,"cancelled", execution_status="cancelled")
                             return self.complete_receipt(receipt_key,run,{"status":"cancelled",
                                 "sql_version":context.sql_version,"work_records":[],"daily":self.memory.run_daily(run_id),"artifacts":[]})
@@ -352,9 +393,46 @@ class CoderApplication:
                         self.workspace.put("operation",op["id"],op)
                         repository.save_context(context)
                     agent.agent.save_history=save_history
-                    result=await agent.agent.run(user_question=instruction,on_event=emit,
-                        task_id=run_id,chat_id=session["id"],output_lang=context.output_lang)
+                    completion_exhausted=None
+                    try:
+                        result=await agent.agent.run(user_question=instruction,on_event=emit,
+                            task_id=run_id,chat_id=session["id"],output_lang=context.output_lang)
+                    except CoderError as failure:
+                        # The turn refused to end without a delivery one time too many. That is an
+                        # outcome of this run, not a crash: the user gets the reason and the SQL
+                        # that was kept, exactly like a partial round.
+                        if getattr(failure,"code","")!="CODER_COMPLETION_RETRY_EXHAUSTED":
+                            raise
+                        completion_exhausted=failure
+                        result={"completed":False}
                     token.check()
+                    # The turn changed the SQL but never committed it. Asking the model again is
+                    # what produced "already updated" answers while the editor kept the old
+                    # version, so the newest draft is committed here instead — no model call.
+                    auto_commit_failed=False
+                    auto_commit_error=""
+                    if (completion_exhausted is None and not context.committed and context.permits_autocommit()
+                            and not result.get("hook_pending")):
+                        newest=latest_uncommitted_draft(context)
+                        if newest:
+                            commit_tool=next((tool for tool in agent.tools
+                                              if tool.name=="commit_sql_revision"),None)
+                            try:
+                                if commit_tool is None:
+                                    # Never a user-facing condition: the session always registers
+                                    # this tool. Raise so the log carries a traceback instead of a
+                                    # silent partial run.
+                                    raise RuntimeError("commit_sql_revision tool missing from the coder session")
+                                # Through the tool, not the bare method: the step, its arguments and
+                                # its result land in the event log like any other commit.
+                                await asyncio.wait_for(commit_tool(reference_id=newest[0]),timeout=60)
+                            except Exception as failure:  # noqa: BLE001 — keep the draft, report the failure
+                                auto_commit_failed=True
+                                auto_commit_error=str(failure)
+                                logger.exception("Coder auto-commit of draft %s failed",newest[0])
+                            else:
+                                await agent.message(i18n.t("coder_run_autocommitted",context.output_lang,
+                                                           version=context.sql_version))
                     repository.save_context(context)
                     session=repository.session()
                     if request.get("action") != "continue":
@@ -369,10 +447,41 @@ class CoderApplication:
                         output_path.parent.mkdir(parents=True,exist_ok=True)
                         output=self.export(f"sql_{session['id']}_v{context.sql_version}",output_path, kind="work_record",
                                            overwrite=request["output"].get("overwrite",False))
-                    status="pending" if result.get("hook_pending") else "completed"
-                    await emit("run.finished",{"status":status,"sql_version":context.sql_version})
+                    error=error_code=""
+                    if result.get("hook_pending"):
+                        status="pending"
+                    elif completion_exhausted is not None:
+                        status,error_code="partial","CODER_COMPLETION_RETRY_EXHAUSTED"
+                        error=str(completion_exhausted)
+                        await agent.message(error)
+                    elif auto_commit_failed:
+                        # The turn did produce SQL, but it never became a version: say why
+                        # instead of reporting it as "nothing was committed".
+                        status,error_code="partial","SQL_AUTOCOMMIT_FAILED"
+                        error=i18n.t("coder_run_autocommit_failed",context.output_lang,
+                                     reason=auto_commit_error)
+                        await agent.message(error)
+                    elif context.reply_verdict=="blocked":
+                        # A blocker is an answer the user can act on, but it is not a delivery.
+                        status,error_code="partial","CODER_BLOCKED"
+                    elif context.reply_verdict=="no_change" or (
+                            context.reply_verdict and context.deliverable()=="explain"):
+                        status="completed"
+                    elif not context.committed and context.deliverable()!="explain":
+                        # A data request without SQL did not succeed, whether or not the model
+                        # produced prose. The old check only failed runs that never called reply,
+                        # so "talked instead of delivering" was reported as completed.
+                        status,error_code="partial","NO_SQL_COMMITTED"
+                        # A round that produced no SQL is a status, not a failure: the explanation
+                        # is already in the conversation, and error_code still identifies it.
+                        error=""
+                    else:
+                        status="completed"
+                    await emit("run.finished",{"status":status,"sql_version":context.sql_version,
+                                               "error":error,"error_code":error_code})
                     response = {"status":status,"checkpoint":result.get("checkpoint"),
                         "sql_version":context.sql_version,"plan_version":context.plan_version,"output":output,
+                        "error":error,"error_code":error_code,"auto_commit_failed":auto_commit_failed,
                         "work_records":[r["record_id"] for k in ("sql", "plan") for r in repository.revisions(k)],
                         "memory_refs":session.get("memory_refs",[])}
                     self.finish_run(run_id,status, execution_status=status, response_payload=response)
@@ -467,7 +576,10 @@ class CoderApplication:
                         continue
                     context[kind+"_version"]=version
                     if kind=="sql":
-                        context.update(current_sql=revision["content"],committed=True,execute_plan=False)
+                        # Keep the recorded execute_plan: a plan can be approved and only partly
+                        # implemented when the run crashes, and clearing it here would make the
+                        # remaining approved nodes look optional on resume.
+                        context.update(current_sql=revision["content"],committed=True)
                     else:
                         context.update(plan=revision["graph"],plan_hash=revision["hash"],phase="awaiting_plan_review")
                         if not session.get("pending"):
@@ -559,6 +671,113 @@ class CoderApplication:
             self.finish_run(run["id"],"pending" if kind=="plan" else "completed")
             self.workspace.event(run["id"],"work_record.restored",{"kind":kind,"version":result["version"]})
             return result
+
+    def regenerate(self, window_id, action="rerun", question=None, keep_memory=False):
+        """Reset one window to the state before its first question, keeping its identity.
+
+        This is the only way out when the SQL went wrong or the conversation is built on a wrong
+        premise: restore can only return to a version that is itself part of the mess, and a new
+        window would drop the window's binding, name and memory path. Irreversible on purpose —
+        keeping an archive would keep the log the user is trying to escape — so the only guard is
+        the confirmation in front of it.
+
+        Returns the request to run (rerun) or None (blank). The caller starts the run, so the
+        existing event stream stays the only execution path and this method never holds the session
+        lock while a run is starting.
+        """
+        if action not in {"rerun","blank"}:
+            raise ContractError("action must be rerun or blank",code="REGENERATE_ACTION_INVALID")
+        window=self.workspace.get("window",window_id)
+        session_id=window["session_id"]
+        text=str(question or "").strip()
+        if len(text)>12000:
+            raise ContractError("content must contain 1 to 12000 characters",code="REGENERATE_QUESTION_TOO_LONG")
+        with self.workspace.lock(session_id):
+            session=self.workspace.get("session",session_id)
+            running=[run for run in self.workspace.rows("run")
+                     if run["session_id"]==session_id and run["status"]=="running"]
+            if running:
+                # A crashed run keeps status=running until `coder recover` finishes it; doing pid
+                # probing here would be a second, weaker liveness check.
+                raise ContractError("An agent is still running; stop it or wait for completion",
+                                    code="REGENERATE_RUN_ACTIVE",
+                                    run_id=running[-1]["id"],
+                                    fix=f"coder cancel --run {running[-1]['id']}")
+            origin=session.get("origin") or {}
+            turns=[turn for turn in self.workspace.rows("turn") if turn["session_id"]==session_id]
+            first_question=str(origin.get("question") or "").strip()
+            if not first_question:
+                first=next((item for item in session.get("conversation") or [] if item.get("role")=="user"),None)
+                first_question=str((first or {}).get("content") or "").strip()
+            if not first_question and turns:
+                first_question=str(sorted(turns,key=lambda turn:turn["started_at"])[0].get("user_input") or "").strip()
+            mode=str(origin.get("mode") or session.get("mode") or "ordinary")
+            question=text or first_question
+            if action=="rerun" and not question:
+                raise ContractError("This workspace has no first question to regenerate",
+                                    code="REGENERATE_NO_ORIGIN")
+            deleted=self._purge_window(window,session,turns,
+                                       {"question":question,"mode":mode} if action=="rerun" else None)
+            if not keep_memory:
+                deleted["memory"]=self.memory.purge_window(window_id)["purged"]
+        if action=="blank":
+            return {"reset":True,"started":False,"session_id":session_id,"window_id":window_id,
+                    "deleted":deleted,"request":None}
+        return {"reset":True,"started":True,"session_id":session_id,"window_id":window_id,
+                "deleted":deleted,
+                "request":{"request_id":identity("request"),"session_id":session_id,
+                           "instruction":question,"mode":mode}}
+
+    def _purge_window(self, window, session, turns, origin):
+        """Delete the conversation, versions and run bookkeeping of one window, in one transaction.
+
+        Every kind here is read back into a prompt or a UI replay, so leaving one behind makes the
+        reset reappear from another direction: `operation.history` feeds the next run's planner
+        history, `turn` feeds memory.prepare, `event` feeds the timeline.
+        """
+        session_id,window_id=session["id"],window["id"]
+        run_ids={run["id"] for run in self.workspace.rows("run") if run["session_id"]==session_id}
+        revisions=[row for row in self.workspace.rows("revision") if row["session_id"]==session_id]
+        messages=len(session.get("conversation") or [])
+        doomed,records=[],[]
+        with self.workspace.transaction() as db:
+            for kind,key,data in db.execute("SELECT kind,id,data FROM records").fetchall():
+                if kind not in {"revision","event","run","operation","submission","turn",
+                                "daily_append","daily_file","memory_batch","outbox","work_record"}:
+                    continue
+                payload=json.loads(data)
+                if not isinstance(payload,dict):
+                    continue
+                if (payload.get("session_id")==session_id or payload.get("run_id") in run_ids
+                        or kind=="daily_file" and payload.get("window_id")==window_id):
+                    doomed.append((kind,key))
+                    if kind=="work_record":
+                        records.append(key)
+            for kind,key in doomed:
+                db.execute("DELETE FROM records WHERE kind=? AND id=?",(kind,key))
+            for record_id in records:
+                db.execute("DELETE FROM records WHERE kind='reference' AND id=?",(record_id,))
+            session=self.workspace.get("session",session_id,db)
+            session.update(versions={},conversation=[],context=None,pending=None,memory_refs=[])
+            if origin is None:
+                session.pop("origin",None)
+            else:
+                session["origin"]=origin
+            self.workspace.put("session",session_id,session,db)
+        # Files are derived from the rows; deleting them afterwards can only leave an orphan that
+        # nothing indexes, never a row pointing at a missing file.
+        for folder in ("records/sql","records/plans"):
+            directory=self.workspace.internal_path(folder)
+            if directory.is_dir():
+                for path in directory.glob(f"*{session_id}*"):
+                    path.unlink(missing_ok=True)
+        daily=self.workspace.internal_path(f"memory/{session['scope']['source_id']}/{window['name']}")
+        if daily.is_dir():
+            # Only this window's daily summaries: the <day>/ subdirectories hold long-lived
+            # records, which purge_window decides about separately.
+            for path in daily.glob("*.md"):
+                path.unlink(missing_ok=True)
+        return {"revisions":len(revisions),"runs":len(run_ids),"turns":len(turns),"messages":messages}
 
     def export(self, reference_id, output, *, kind="work_record", overwrite=False, newline="lf"):
         if kind not in ("work_record", "artifact"):

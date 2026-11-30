@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..agent.agent import SmartAgent, Step
-from ..agent.json_repair import close_unbalanced_json, strip_fence as _strip_json_fence
 from ..agent.progress import AgentProgressError, ProgressGuard, RunBudget, fingerprint, progress_value
 from ..agent.memory import MemoryManager
 from ..agent.policy import AgentPolicy
@@ -31,6 +30,7 @@ from .sql_coder_history import sql_version
 from ..compat import invoke as db_thread
 from ..i18n import i18n
 from ..errors import ContractError
+from ..serialization import json_default
 
 
 class CoderCancelled(Exception):
@@ -81,6 +81,9 @@ class CoderContext:
     run_id: str
     session_id: str = ""
     sql_version: int = 0
+    # Whether this workspace has ever committed SQL. Version numbers start at 1, so the number
+    # alone cannot tell "v1 exists" from "nothing yet"; every reference decision reads this.
+    has_sql: bool = False
     plan_version: int = 0
     plan_hash: str = ""
     current_sql: str = ""
@@ -103,6 +106,14 @@ class CoderContext:
     history_search: dict = field(default_factory=dict)
     coding_profile: str = "general"
     request_intent: str = "auto"
+    # What this turn promised the user, classified once by the first valid decision and carried
+    # across clarification. Without it a run cannot tell "answered the question" from "wrote the
+    # SQL the user asked for", so a summary used to pass as delivery.
+    turn_deliverable: str = ""
+    # How the turn's reply ended: delivered | no_change | blocked. Read by the status decision and
+    # by permits_autocommit; a "nothing to change" or "cannot proceed" answer must not be followed
+    # by an automatic commit of an older draft.
+    reply_verdict: str = ""
     # Request language: 'english' (default) or 'chinese'. Drives user-facing text and prompts.
     output_lang: str = "english"
     # Deep-thinking switch (bool). Applied to SQL / plan generation only; planner decisions never
@@ -134,6 +145,222 @@ class CoderContext:
     # Approval starts a full implementation even when an older SQL already exists.
     execute_plan: bool = False
     committed_plan_coverage: dict = field(default_factory=dict)
+    # Records which approved nodes still need implementation after a refused write, so the
+    # rejection itself can name them and the next call. It is cleared by the next write and by an
+    # explicit replan; it no longer blocks request_replan.
+    pending_implementation: dict = field(default_factory=dict)
+    # Clarifications asked since the last plan/SQL artifact. Loaded from the session, so a resumed
+    # run continues the same budget instead of starting fresh.
+    clarification_rounds: int = 0
+    # Set when a write_sql aimed at a query node was executed as the final compose instead; the
+    # tool observation repeats it so the model is never misled about what just happened.
+    compose_notice: dict = field(default_factory=dict)
+    # Write order of drafts. A revision reuses its draft id, so the dict keeps the position of
+    # the first write; "the latest draft" has to come from this counter, not from dict order.
+    draft_seq: int = 0
+    # Table names whose full entries this run has read. Names only: `schema` is already
+    # serialized into the session, so a second copy of the same bytes would double it.
+    schema_read: list = field(default_factory=list)
+
+    def __post_init__(self):
+        # Context is built in several places (request path, restore, tests). A caller that
+        # supplies current_sql but forgets has_sql would otherwise take the empty-workspace
+        # branch and drop the editing baseline, so the content itself settles it.
+        if not self.has_sql and self.current_sql:
+            self.has_sql = True
+
+    def plan_requires_coverage(self):
+        """Whether this run owes the approved Plan node-by-node coverage.
+
+        Lives on the context rather than the session because the reply guard (CoderPolicy) and the
+        commit check (CoderAgentSession) must answer it the same way; one of them copying the rule
+        is how the two drift apart.
+        """
+        return self.mode == "plan" and bool(
+            self.execute_plan or not self.current_sql or
+            any(draft.get("node_ids") for draft in self.outputs.values()))
+
+    def next_plan_node(self):
+        """Next approved node whose dependencies are implemented and which has no SQL yet.
+
+        Query nodes are implemented with generate_sql and model nodes (the composer, DDL/DML) with
+        write_sql, so the answer carries the tool to call. Restricting this to kind=query made a
+        plan whose remaining node was its composer look like "nothing left to do".
+        """
+        if not (self.execute_plan and isinstance(self.plan, dict)):
+            return None
+        for node in self.plan.get("nodes") or []:
+            node_id = node.get("id")
+            if self.outputs.get(node_id, {}).get("sql"):
+                continue
+            if any(not self.outputs.get(dep, {}).get("sql") for dep in node.get("depends_on") or []):
+                continue
+            payload = {key: node.get(key) for key in ("id", "question", "inputs", "outputs", "depends_on")}
+            payload["tool"] = "generate_sql" if node.get("kind") == "query" else "write_sql"
+            return payload
+        return None
+
+    def deliverable(self):
+        """What this turn must hand over, as one of sql_change | plan | explain.
+
+        A fix request is always a SQL change and an explanation request never is; a run that is
+        executing an approved Plan or has already committed owes SQL by definition. Everything else
+        is whatever the first decision said, which is why the value survives clarification: the
+        answer to a question must not change what the user asked for.
+        """
+        explicit = {"sql_fix": "sql_change", "sql_explain": "explain"}.get(self.request_intent)
+        if explicit:
+            return explicit
+        if self.execute_plan or self.committed:
+            return "sql_change"
+        return self.turn_deliverable
+
+    def permits_autocommit(self):
+        """Whether an uncommitted draft may still become this turn's delivery.
+
+        An explanation, a verified no-op and a blocker all end the turn without delivering SQL; an
+        automatic commit after them would hand the user a version they did not ask for.
+        """
+        return self.deliverable() != "explain" and self.reply_verdict not in {"no_change", "blocked"}
+
+    def plan_for_prompt(self):
+        """The Plan as this stage needs it: full graph while planning/implementing from scratch,
+        background only once the SQL exists and the turn is a follow-up edit."""
+        if (self.mode == "plan" and self.phase == "implementing"
+                and self.current_sql and not self.execute_plan and self.plan
+                and self.deliverable() != "plan"):
+            return {"version": self.plan_version, "goal": self.goal,
+                    "titles": [node.get("title") for node in self.plan.get("nodes", [])],
+                    "role": "Historical approved approach; latest SQL changes do not update this Plan"}
+        return self.plan
+
+
+# --- references ---------------------------------------------------------------
+# Two domains, two names. `commit_sql_revision` only accepts a draft id produced in this run;
+# `write_sql`/`revise_sql` may also use a committed version as an editing baseline. Merging the
+# two into one list is what let the model pass a table name where an id was expected.
+def draft_references(context) -> list:
+    """Drafts this run can still commit — the only ids commit_sql_revision accepts.
+
+    A committed draft stays in `outputs` (its id may still be referenced, and its message stays
+    in the chat), but it is no longer something the turn owes the user: the context survives into
+    the next turn, so counting it again would block the next answer for work already delivered.
+    """
+    return [key for key, item in (context.outputs or {}).items()
+            if item.get("sql") and not item.get("committed")]
+
+
+def committed_references(context) -> list:
+    """Versions already committed in this workspace, usable as an editing baseline."""
+    if not (context.has_sql and context.sql_version):
+        return []
+    return [f"sql_v{v}" for v in range(max(1, context.sql_version - 9), context.sql_version + 1)]
+
+
+def available_references(context) -> list:
+    """Both kinds, for reference_ids errors: drafts first, then committed versions."""
+    return draft_references(context) + committed_references(context)
+
+
+def _same_call(left, right) -> bool:
+    """Same tool with the same arguments — a repeat that produced nothing new."""
+    return (json.dumps((left or {}).get("args") or {}, sort_keys=True, ensure_ascii=False)
+            == json.dumps((right or {}).get("args") or {}, sort_keys=True, ensure_ascii=False))
+
+
+def uncommitted_deliverables(context) -> list:
+    """Complete drafts this turn still owes the user, leaf drafts first.
+
+    A draft other drafts were built from is an intermediate step, not the answer, so anything
+    listed in another draft's `provenance.source_refs` is skipped.
+    """
+    complete = [(key, item) for key, item in (context.outputs or {}).items()
+                if item.get("complete") and item.get("sql") and not item.get("committed")]
+    if not complete:
+        return []
+    referenced = set()
+    for _, item in complete:
+        referenced.update((item.get("provenance") or {}).get("source_refs") or [])
+    leaves = [(key, item) for key, item in complete if key not in referenced]
+    return leaves or complete
+
+
+def latest_uncommitted_draft(context):
+    """The draft this turn still owes the user, newest by write order.
+
+    `uncommitted_deliverables` already drops drafts that other drafts were built from, so what is
+    left is the answer candidates; the last one written is the product of the user's last sentence.
+    """
+    pending = uncommitted_deliverables(context)
+    if not pending:
+        return None
+    return max(pending, key=lambda item: item[1].get("sequence") or 0)
+
+
+# --- SQL artifact extraction --------------------------------------------------
+SQL_OBJECT_KEYS = ("sql", "artifact", "query", "sql_query", "statement")
+
+
+def _sql_from_object(text) -> str | None:
+    """Pull the SQL out of a JSON envelope (`{"change_explanation": ..., "sql": ...}`).
+
+    Some models answer "explanation + artifact" by wrapping both in an object instead of writing
+    a fenced block, and every retry only renames the field. Reading the field is cheaper and more
+    faithful than asking again: the SQL is already there, just not where the parser looked.
+    """
+    fenced = re.findall(r"```(?:json)?\s*\n([\s\S]*?)```", text or "", flags=re.I)
+    for body in [*fenced, text or ""]:
+        try:
+            parsed = json.loads(body.strip())
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        for key in SQL_OBJECT_KEYS:
+            value = parsed.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+def single_sql_block(text) -> str | None:
+    """The one complete SQL in `text`, or None when it is absent, ambiguous or truncated.
+
+    A fenced block wins; when there is none, an object carrying the SQL under `sql` / `artifact` /
+    `query` is accepted. Two blocks still mean "comparing SQL, not delivering it", and an
+    unterminated fence still means the model was cut off — both return None rather than a guess.
+    """
+    matches = re.findall(r"```sql\s*\n([\s\S]*?)```", text or "", flags=re.I)
+    if len(matches) > 1:
+        return None
+    if matches and matches[0].strip():
+        return matches[0].strip()
+    return _sql_from_object(text)
+
+
+def schema_index_of(schema) -> dict:
+    """Table name -> one-line description; the only schema text the planner gets up front."""
+    return {name: (entry.get("description") or "")
+            for name, entry in ((schema or {}).get("tables") or {}).items()}
+
+
+# Tool-argument help. These three arguments produced every "reference hallucination" rejection in
+# the upstream 26-question run, so the wording states the legal shape explicitly — naming the
+# concrete examples is what stops the model from passing table names in.
+_NODE_ID_HELP = (
+    "Short unique draft id: 1-40 chars, letters/digits/underscore, must start with a letter, must "
+    "NOT start with 'sql_v'. Example: draft_1. In Plan mode this is either an approved node id "
+    "(generate_sql, or write_sql for a model node) or the literal \"compose\" for the final "
+    "assembly step, which is not a node of the Plan")
+_REFERENCE_IDS_HELP = (
+    "OPTIONAL, at most 30 items. Each item must be either (a) a draft id generated earlier in THIS "
+    "run, or (b) a historical version 'sql_vN' with N>=1 that already exists in this workspace. "
+    "NEVER put table names, column names, schema names or free text here — physical names belong "
+    "inside the SQL you write. Pass [] or omit the field when this query has no upstream draft.")
+_BASE_REFERENCE_HELP = (
+    "OPTIONAL. Only 'sql_vN' (N>=1) of a version already in this workspace, and only after reading "
+    "it in full with read_sql. Omit it to write a brand-new draft. A workspace without committed "
+    "SQL has no 'current' version to point at.")
 
 
 # Reasoning intensity. The allowlist lives here, next to the context field it guards, so the
@@ -144,6 +371,10 @@ DEFAULT_THINKING_EFFORT = "high"
 # --- read_sample -------------------------------------------------------------
 # Real rows are evidence, not a data dump: at most three tables per call, 50 rows by default, and a
 # byte budget so one wide table cannot flood the prompt or the planner history.
+# How many clarifications a workspace may ask without producing a plan or a SQL version. One is
+# the honest budget: after the answer, the next step must be an artifact.
+CLARIFICATION_ROUNDS_MAX = 1
+SCHEMA_MAX_TABLES = 6
 SAMPLE_MAX_TABLES = 3
 SAMPLE_DEFAULT_ROWS = 50
 SAMPLE_MAX_ROWS = 50
@@ -223,27 +454,13 @@ CODER_THINKING_RULES = (
 
 
 
-def _parse_decision(text):
-    """Parse one decision object, returning (value, error) without raising on bad JSON."""
-    cleaned = _strip_json_fence(text)
-    if len(cleaned) > 100000:
-        raise CoderError("Agent decision is too large", code="MODEL_DECISION_TOO_LARGE")
-    try:
-        value = json.loads(cleaned)
-    except json.JSONDecodeError as error:
-        return None, error
-    if not isinstance(value, dict):
-        raise CoderError("Agent decision must be an object", code="MODEL_DECISION_NOT_OBJECT")
-    return value, None
-
-
 from ..model import ModelClient as CoderModel
 
 
 # One retry budget, four consumers: the planner prompt rule, the history payload field,
 # the progress guard and the loop's own "[放弃]" escape hatch. Keeping a single number
 # stops the model from being told a budget the loop does not actually enforce.
-CODER_MAX_RETRIES = 2
+CODER_MAX_RETRIES = 3
 
 
 class CoderPolicy(AgentPolicy):
@@ -252,8 +469,131 @@ class CoderPolicy(AgentPolicy):
         # The same budget the loop enforces, so the guard defers while retries remain and
         # the model still receives its "[放弃]" observation before anything hard-stops.
         self.progress_guard = ProgressGuard(max_retries=max_retries)
-        # Set by the planner from the model's structured decision; never inferred from text.
-        self.scope_change = False
+        # The loop hands these over so a finish can be judged against what the turn actually did:
+        # which tools ran, whether one of them was a reply, and how many corrections it already got.
+        self.history = []
+        self.max_retries = max_retries
+
+    def unfinished(self, reason, next_tool):
+        """Reject a finish that delivered nothing, up to the same budget tools get.
+
+        The count is consecutive, not per code: two different reasons for stopping are still two
+        corrections. Past the budget this stops being a correction and becomes the run's outcome,
+        so it raises instead of handing the planner another observation.
+        """
+        count = 1
+        for step in reversed(self.history):
+            observation = step.observation
+            if not isinstance(observation, dict) or observation.get("code") != "CODER_TASK_UNFINISHED":
+                break
+            count += 1
+        params = {"reason": reason, "next": next_tool, "rejections": count,
+                  "committed_this_run": self.context.committed,
+                  "pending_drafts": [] if self.context.committed else draft_references(self.context)}
+        code = "CODER_TASK_UNFINISHED" if count <= self.max_retries else "CODER_COMPLETION_RETRY_EXHAUSTED"
+        if code == "CODER_COMPLETION_RETRY_EXHAUSTED":
+            raise CoderError(coder_t(self.context, "coder_run_completion_exhausted"), code=code, params=params)
+        return {"status": "error", "code": code, "error": reason, "params": params}
+
+    async def before_finish(self, step, history):
+        """Judge a no-action finish: a summary is progress, not the answer.
+
+        Only a successful reply closes a turn. A commit alone leaves the user without an
+        explanation, and a summary alone leaves them without the SQL they asked for, so both are
+        sent back with the next call that would close the gap.
+        """
+        if self.cancelled():
+            raise CoderCancelled("run cancelled")
+        self.history = history
+        answered = any((item.action or {}).get("tool") == "reply"
+                       and isinstance(item.observation, dict)
+                       and item.observation.get("status") == "success"
+                       and item.observation.get("answered") is True for item in history)
+        if answered and (self.context.committed or not uncommitted_deliverables(self.context)):
+            step.completion_message_md = ""
+            return None
+        rejected = self.unfinished(
+            "No final answer was delivered; summary and successful reads are progress only",
+            self.next_delivery_tool())
+        return rejected
+
+    def next_delivery_tool(self):
+        """The one call that moves this turn toward a delivery, given what is currently allowed."""
+        allowed = self.allowed_tools()
+        if self.context.committed or self.context.deliverable() == "explain":
+            return "reply"
+        if "publish_plan" in allowed:
+            return "publish_plan"
+        node = self.context.next_plan_node()
+        if node:
+            return node["tool"]
+        if uncommitted_deliverables(self.context):
+            return "commit_sql_revision"
+        return "revise_sql" if "revise_sql" in allowed else "write_sql"
+
+    def valid_evidence(self, ref):
+        """Whether one cited reference is something this run actually read or produced."""
+        if not isinstance(ref, dict):
+            return False
+        ctx, kind = self.context, ref.get("kind")
+        if kind == "sql":
+            reference = ref.get("reference")
+            return ((reference == f"sql_v{ctx.sql_version}" and bool(ctx.current_sql))
+                    or bool(ctx.history_refs.get(reference))) if isinstance(reference, str) else False
+        if kind == "schema":
+            return isinstance(ref.get("table"), str) and ref["table"] in ctx.schema_read
+        if kind == "sample":
+            return isinstance(ref.get("table"), str) and ref["table"] in ctx.samples
+        if kind == "debug":
+            return bool(ctx.debug_evidence)
+        if kind == "observation":
+            index = ref.get("step")
+            return (type(index) is int and 1 <= index <= len(self.history)
+                    and isinstance(self.history[index - 1].observation, dict)
+                    and bool(self.history[index - 1].observation)
+                    and self.history[index - 1].observation.get("code") != "CODER_TASK_UNFINISHED")
+        return False
+
+    def check_reply(self, args):
+        """Reply is the delivery, so its verdict decides whether this turn may end here."""
+        verdict = args.get("verdict", "delivered")
+        if verdict not in ("delivered", "no_change", "blocked"):
+            raise CoderError("Invalid reply verdict", code="REPLY_VERDICT_INVALID")
+        if verdict in ("no_change", "blocked"):
+            refs = args.get("evidence_refs")
+            valid = isinstance(refs, list) and bool(refs) and all(self.valid_evidence(ref) for ref in refs)
+            if not valid or not args.get("instruction"):
+                failure = self.unfinished(
+                    "Provide the reason and valid evidence_refs for no_change/blocked", "reply")
+                raise CoderError(failure["error"], code=failure["code"], params=failure["params"])
+            if verdict == "blocked":
+                # A bare baseline cannot prove a blocker; actual schema/debug/tool evidence can.
+                if all(ref["kind"] == "sql" for ref in refs):
+                    failure = self.unfinished(
+                        "A SQL baseline alone does not establish a blocker; cite relevant "
+                        "schema/debug/tool evidence", "reply")
+                    raise CoderError(failure["error"], code=failure["code"], params=failure["params"])
+                return
+            if self.context.current_sql and not self.context.execute_plan \
+                    and not uncommitted_deliverables(self.context):
+                return
+            reason, next_tool = ("no_change cannot skip pending SQL or approved Plan implementation",
+                                 self.next_delivery_tool())
+        elif self.context.deliverable() == "explain":
+            return
+        elif self.context.committed:
+            return
+        elif self.context.deliverable() == "plan":
+            reason, next_tool = ("Deliver the requested Plan through the available workflow before "
+                                 "answering", self.next_delivery_tool())
+        elif self.context.deliverable() == "sql_change":
+            reason, next_tool = ("The requested SQL work has not been committed this turn",
+                                 self.next_delivery_tool())
+        else:
+            reason, next_tool = ("Return turn_deliverable=sql_change|plan|explain in the next "
+                                 "decision before reply", "reply")
+        failure = self.unfinished(reason, next_tool)
+        raise CoderError(failure["error"], code=failure["code"], params=failure["params"])
 
     def is_terminal_result(self, tool_name, observation):
         return (tool_name == "reply" and isinstance(observation, dict)
@@ -276,7 +616,7 @@ class CoderPolicy(AgentPolicy):
         common |= memory_tools
         if not self.context.sampling_enabled:
             common.remove("read_sample")
-        if self.context.request_intent == "sql_explain":
+        if self.context.deliverable() == "explain":
             return common - {"request_clarification"} if self.context.preserved_pending else common
         if self.context.committed:
             return {"reply"} | memory_tools
@@ -284,7 +624,12 @@ class CoderPolicy(AgentPolicy):
             # request_replan is deliberately absent here: once the plan is back in planning the
             # model must publish a revised Plan or clarify, never ask to replan again.
             return common | {"publish_plan", "restore_revision"}
-        return common | {"generate_sql", "write_sql", "revise_sql", "commit_sql_revision", "restore_revision"} | (
+        sql_tools = {"generate_sql", "write_sql", "commit_sql_revision", "restore_revision"}
+        if self.context.has_sql:
+            # A workspace with no committed SQL has nothing to revise; offering revise_sql there
+            # invites base_reference/sql_vN citations that the reference checks reject.
+            sql_tools.add("revise_sql")
+        return common | sql_tools | (
             {"request_replan"} if self.context.mode == "plan" else set())
 
     def before_tool(self, tool_name, args):
@@ -292,18 +637,68 @@ class CoderPolicy(AgentPolicy):
             raise CoderCancelled("run cancelled")
         if tool_name not in self.allowed_tools():
             raise CoderError(f"tool {tool_name} is not allowed in the current mode/phase",
-                             code="TOOL_NOT_ALLOWED_IN_PHASE")
+                             code="TOOL_NOT_ALLOWED_IN_PHASE",
+                             params={"tool": tool_name, "mode": self.context.mode,
+                                     "phase": self.context.phase,
+                                     "allowed": sorted(self.allowed_tools())[:12]})
+        # A new implementation attempt supersedes the last refusal; plan_references sets the flag
+        # again if this attempt is refused too.
+        if tool_name in {"generate_sql", "write_sql"}:
+            self.context.pending_implementation = {}
+            self.context.compose_notice = {}
         # Identity, tenant, model configuration, callbacks and subject are never model arguments.
         forbidden = {"customer_id", "user_id", "subject_id", "source_id", "actor_id", "project_id", "session_id",
                      "on_event", "manager", "llm_config", "user_token"}
         if forbidden.intersection(args):
             raise CoderError("Agent action may not override trusted request context", code="ACTION_OVERRIDES_CONTEXT")
-        # Explicit scope changes need a new human-reviewed Plan; syntax-only edits remain allowed.
-        # The decision is the model's structured `scope_change` flag, never a text match.
-        if (self.context.mode == "plan" and self.context.phase == "implementing" and
-                tool_name in {"write_sql", "revise_sql"} and self.scope_change):
-            raise CoderError("The request changes approved scope; call request_replan and review the plan again",
-                             code="PLAN_SCOPE_CHANGED_REQUIRES_REPLAN")
+        # A verdict is a claim about this turn, so it is checked before the deliverable guard:
+        # no_change/blocked replace "deliver SQL" with "explain why delivering is wrong here".
+        if tool_name == "reply" and args.get("verdict") in ("no_change", "blocked"):
+            self.check_reply(args)
+            return
+        # A turn that produced SQL owes it to the user: answering now would leave a draft that
+        # never became a version while the answer claims the change is in place.
+        if (tool_name == "reply" and not self.context.committed
+                and self.context.deliverable() != "explain"
+                and not (self.context.mode == "plan" and self.context.phase != "implementing")):
+            pending = uncommitted_deliverables(self.context)
+            if pending:
+                latest = pending[-1][0]
+                raise CoderError(
+                    "This turn produced SQL that is not committed, so answering now would leave the "
+                    "user without it. Commit the latest draft first: "
+                    f'commit_sql_revision(reference_id="{latest}").',
+                    code="DELIVERABLE_DRAFT_UNCOMMITTED",
+                    params={"drafts": [key for key, _ in pending], "latest": latest,
+                            "fix": f'commit_sql_revision(reference_id="{latest}")'})
+            if self.context.plan_requires_coverage():
+                # No draft at all, but the approved Plan still has empty query nodes: answering
+                # here hands the user a plan with no SQL behind it.
+                required = {node["id"] for node in (self.context.plan or {}).get("nodes", [])
+                            if node["kind"] == "query"}
+                missing = sorted(required - set(self.context.committed_query_ids))
+                if missing:
+                    # The next call depends on how far the implementation got: generating a node
+                    # that already has a draft is a dead end, so point at compose/commit instead.
+                    generated = sorted(key for key in required
+                                       if self.context.outputs.get(key, {}).get("sql"))
+                    if not (required - set(generated)):
+                        fix = (f'commit_sql_revision(reference_id="{generated[0]}")' if len(generated) == 1
+                               else 'write_sql(node_id="compose", reference_ids='
+                                    + json.dumps(generated, ensure_ascii=False) + ') and commit that draft')
+                        next_node = None
+                    else:
+                        next_node = (self.context.next_plan_node() or {}).get("id") or missing[0]
+                        fix = f'generate_sql(node_id="{next_node}")'
+                    raise CoderError(
+                        "The approved Plan is not implemented yet: these query nodes have no "
+                        f"generated SQL and nothing is committed: {', '.join(missing)}.",
+                        code="PLAN_DELIVERABLE_MISSING",
+                        params={"nodes": missing, "next_node": next_node, "fix": fix})
+        if tool_name == "reply":
+            # The guard above covers the cases it can name precisely; this covers the rest —
+            # explain/plan/sql_change classification and a turn that never stated one.
+            self.check_reply(args)
 
 
 class CoderPlanner:
@@ -330,16 +725,19 @@ class CoderPlanner:
     def history_entries(history):
         """History rows for the planner payload.
 
-        `read_schema` returns the whole dictionary and is called again as work moves between
-        tables, so every copy stayed in history and was resent on every later turn — one full
-        schema per call, growing quadratically with the step count. Only the newest copy is kept;
-        an older identical one tells the planner nothing the newest does not.
+        `read_schema` used to return the whole dictionary and was called again as work moved
+        between tables, so every copy stayed in history and was resent on every later turn — one
+        full schema per call, growing quadratically with the step count. Only the newest copy is
+        kept; an older identical one tells the planner nothing the newest does not.
+        A per-table read does not contain every earlier table, so it must never be collapsed.
 
         Sample rows grow the same way and are heavier, so they are trimmed per table: the newest
         read for a table keeps its rows, older reads keep only their shape.
         """
-        current = max((index for index, step in enumerate(history)
-                       if isinstance(step.observation, dict) and "schema" in step.observation),
+        def is_whole_schema(observation):
+            return isinstance(observation, dict) and "schema" in observation
+
+        current = max((index for index, step in enumerate(history) if is_whole_schema(step.observation)),
                       default=-1)
         newest_sample = {}
         for index, step in enumerate(history):
@@ -352,7 +750,7 @@ class CoderPlanner:
         entries = []
         for index, step in enumerate(history):
             observation = step.observation
-            if index != current and isinstance(observation, dict) and "schema" in observation:
+            if index != current and is_whole_schema(observation):
                 observation = {key: value for key, value in observation.items() if key != "schema"}
                 observation["schema_omitted"] = True
                 observation["note"] = ("An older schema copy was dropped; the newest read_schema "
@@ -376,15 +774,110 @@ class CoderPlanner:
                             "failed": bool(step.extract_error_reason())})
         return entries
 
+    def plan_rules(self):
+        """The stage-specific half of the planner prompt.
+
+        Planning and implementing ask for different behaviour from the same payload, and stating
+        both in one block left the model to infer which paragraph applied. The Plan itself is
+        context only while a follow-up edit is made against existing SQL.
+        """
+        # deliverable() rather than request_intent: a turn that classified itself as an
+        # explanation at its first decision must not then be told to write SQL.
+        if self.context.deliverable() == "explain":
+            return "Explain the requested artifact without changing SQL, the Plan or its approval. "
+        if self.context.mode != "plan":
+            return ("Ordinary mode: directly explain/write/revise SQL, clarify only material "
+                    "ambiguity; NEVER publish or build a review Plan as a mandatory step. ")
+        if self.context.phase != "implementing":
+            return (
+                "Plan mode planning: refine the Plan through conversation and clarification, then "
+                "publish_plan for HUMAN review. Apply review feedback and publish a revised Plan as "
+                "often as needed before approval. Never generate SQL before approval, and never "
+                "request_replan when already planning. "
+                "For Plan publication provide graph:{nodes:[{id,title,question,kind:query|model,"
+                "depends_on,keywords,inputs,outputs}],edges:[]}; no SQL execution. "
+                "Plan shape: start from ONE query node that answers the whole question end to end — "
+                "read, filter, join, aggregate, window and order all belong inside that node's SQL. "
+                "Split only when a sub-result must exist as its own row set because the next step "
+                "needs a different grain, a different source, a different execution (DDL/DML), or a "
+                "value the same statement cannot refer to; each split must name that reason in its "
+                "`title` (e.g. 'split: recursive expansion needed'). Never turn 'filter rows', "
+                "'aggregate', 'rank', 'cast', 'join a lookup' or 'apply a formula' into nodes of "
+                "their own — those are clauses inside one query. Never create a node whose only job "
+                "is to hand one column to another node. A plan with more than 3 nodes must state, "
+                "for every extra node, what makes a single statement impossible; if you cannot name "
+                "it, publish one node. model nodes are only for DDL/DML, control flow, or composing "
+                "several query drafts — never for a business calculation that one query node could "
+                "produce. Keywords, inputs and outputs of a single-node plan describe the whole "
+                "answer, not one step of it. "
+                "Classify business selection, joins, aggregations and candidate-row retrieval as "
+                "query nodes; model nodes cover DDL/DML, control flow and composition. Do not label "
+                "business reads as model to avoid generate_sql, or invent dummy queries for pure "
+                "DDL/control tasks. Clarification belongs before implementation, not as a "
+                "SQL-producing Plan node. "
+            )
+        rules = (
+            "The Plan is approved. Keep it unchanged unless the user explicitly asks to revise, "
+            "re-plan, or restore the Plan or its analysis steps. Judge the user's intent, not "
+            "keywords. A SQL error, debug request, optimization, or change to filters, metrics, "
+            "grain or execution behavior does not itself authorize a Plan change. Only an explicit "
+            "Plan change uses request_replan, followed by publish_plan for HUMAN review before "
+            "execution. This also applies if implementation failed or some nodes are incomplete. "
+            "Clarify material ambiguity without invalidating approval. Explanation-only requests "
+            "use reply. "
+        )
+        if self.context.execute_plan or not self.context.current_sql:
+            return rules + (
+                "Unless the user explicitly requests a Plan change, complete implementation. "
+                "When execute_plan=true, implement ALL nodes of the approved Plan even if "
+                "current_sql exists. The payload's plan_next_node is the node to implement now: "
+                "call plan_next_node.tool with node_id=plan_next_node.id (generate_sql for a query "
+                "node, write_sql for a model node — the composer is a model node). Having no "
+                "committed SQL yet is the normal starting state, not a blocker. "
+                "The first action after approval is generate_sql for a dependency-free query node; "
+                "request_replan never substitutes for implementing approved nodes. "
+                "Use its topological order: query nodes MUST use generate_sql with their exact "
+                "node_id; model nodes use write_sql with their exact node_id. Dependencies and "
+                "approved node contracts are attached by the server. Do not hand-write a query node "
+                "with write_sql/revise_sql. "
+                "Plan implementation is ordered: (1) generate_sql for every query node, in "
+                "dependency order; (2) exactly one write_sql(node_id=\"compose\", "
+                "reference_ids=[every query node draft]) that assembles the final SQL; "
+                "(3) commit_sql_revision(\"compose\"). Commit only the composed draft — a node "
+                "draft is an intermediate, never the deliverable, and committing one is refused. A "
+                "one-node plan whose draft has no upstream reference is the only case that commits "
+                "the node draft directly. Composing is itself a write: once every node already has "
+                "a draft, do not call generate_sql again — the next step is the compose call. If "
+                "write_sql is called with a query node id after all nodes are drafted, the server "
+                "treats it as compose. The final model node may compose the query drafts itself. "
+                "Never report an incomplete implementation as completed. "
+            )
+        return rules + (
+            "Revise the existing SQL with revise_sql, commit the returned draft, then reply. This "
+            "includes adding/removing filters, changing metrics or grain, debugging and "
+            "optimization. Use a fresh draft node_id, not an approved Plan node id; do not "
+            "regenerate Plan nodes. The approved Plan is historical background. Latest explicit "
+            "changes override conflicting older conditions; retain other current SQL behavior. SQL "
+            "revisions do not update the Plan. "
+        )
+
     async def plan_next_step(self, user_question, source_id, history, llm_config,
                              memory_manager=None, output_lang=None, **kwargs):
         if self.policy.cancelled():
             raise CoderCancelled("run cancelled")
-        # context.output_lang is set from the request in prepare_run and is authoritative;
-        # `output_lang` mirrors it through SmartAgent for prompt consistency.
+        # The policy judges finishes against the same steps the planner sees.
+        self.policy.history = history
+        # context.output_lang is set from the request and is authoritative; `output_lang` mirrors
+        # it through SmartAgent for prompt consistency.
         language_name = target_language_name(output_lang or coder_lang(self.context))
         other_language_name = "Chinese" if language_name == "English" else "English"
         allowed = self.policy.allowed_tools()
+        # Naming a tool the run does not offer is how the model ended up revising a workspace
+        # that has no baseline. The prompt and the tool list have to agree.
+        sql_writer = "revise_sql" if "revise_sql" in allowed else "write_sql"
+        sql_action = ("revise_sql (write_sql when composing)" if "revise_sql" in allowed else
+                      "generate_sql for a fresh read query, or write_sql for other SQL, composition "
+                      "or correcting user-supplied SQL and run-local drafts")
         system = (
             "You are a rigorous SQL DBA Coder decision planner inside SmartAgent. Choose ONE next action "
             "using the user's latest instruction, confirmed constraints and actual tool observations. "
@@ -393,40 +886,29 @@ class CoderPlanner:
             "filters) verify it against real evidence from tools (read_schema, read_sample) instead of "
             "guessing; if the real data contradicts your assumption, correct it before acting. Never "
             "base a decision on an unverified assumption when that evidence is obtainable. "
-            "Return {summary:string,confirmed:[string],action:{tool:string,args:object,scope_change:boolean}|null}. "
-            "Set action.scope_change=true only when the request alters ALREADY APPROVED scope, metrics, "
-            "filters, grain or execution behavior in Plan implementing phase; it forces request_replan. "
-            "It is a structured decision, never a guess about wording. "
+            "Return {summary:string,confirmed:[string],turn_deliverable:sql_change|plan|explain,"
+            "action:{tool:string,args:object}} with exactly one non-null action. "
+            "Classify the requested deliverable on the first valid decision; it stays fixed "
+            "through this turn and clarification. Never relabel SQL work as explanation to finish. "
             "Confirmed is the complete current list of facts explicitly given by the human, including "
             "clarification answers; replace superseded constraints when the human corrects them. "
             "Never promote assumptions into confirmed facts. Summary is a brief public "
             "progress explanation in the user's language, never hidden reasoning. "
-            "Ordinary mode: directly explain/write/revise SQL, clarify only material ambiguity; NEVER "
-            "publish or build a review Plan as a mandatory step. Plan mode planning: clarify if needed, "
-            "then publish_plan; it pauses for HUMAN review. In implementing phase follow the approved "
-            "plan; scope/metric/dependency changes require request_replan ONCE to return to planning. "
-            "When execute_plan=true, implement ALL nodes of the approved Plan even if current_sql exists. "
-            "Use its topological order: query nodes MUST use generate_sql with their exact node_id; "
-            "model nodes use write_sql with their exact node_id. Dependencies and approved node contracts "
-            "are attached by the server. Do not hand-write a query node with write_sql/revise_sql. "
-            "After node generation, use write_sql with a draft id outside the Plan to compose all "
-            "required branches; the final model node may itself compose them. A single standalone "
-            "query may be committed directly. Never report an incomplete implementation as completed. "
-            "When already planning, publish the revised Plan or clarify; never request_replan again. "
-            "Once the approved plan is in its implementing phase and a complete SQL artifact already "
-            "exists and execute_plan=false, a simple follow-up instruction is an EDIT of that SQL, not a new planning task: "
-            "call revise_sql (write_sql when composing) and then commit_sql_revision, without "
-            "publish_plan and without request_replan. Column, alias, formatting, comment, parameter "
-            "value, an existing filter's value and local repair requests are simple; adding or "
-            "removing filters, or changing the approved scope, metrics, grain, dependencies or "
-            "execution behavior, is not. Re-plan only while no SQL exists yet, or when the request "
-            "changes one of those. Never execute the user's SQL, and never query business data "
+            # A change request is a job to do, not a subject to explain: the failure the zero-tool
+            # rounds showed was the planner writing "must be revised" and then calling reply.
+            "When the latest instruction requests SQL changes in Ordinary mode or after Plan approval, "
+            "changing the SQL IS the task: call "
+            f"{sql_action} and commit it in this run. reply is only for "
+            "explaining a committed artifact — never use reply to describe a change that still has to "
+            "be made, and never claim the current SQL already satisfies a request without having "
+            "verified its columns and grain against schema_read and the samples. "
+            "Never execute the user's SQL, and never query business data "
             "except through read_sample. "
-            "Use read_schema when metadata is needed. Always check the real table schema with "
-            "read_schema before revising SQL: never assume table or column names, types, join "
-            "columns, enum value lists or business rules. Reuse a schema already read in this run "
-            "rather than re-reading it, and read it again when the revision touches tables it has "
-            "not covered yet. Use read_sample to confirm real values decide the answer: unknown enum "
+            "The payload carries table_index (table names + one line, no columns) and schema_read "
+            "(the tables this run already read, with columns). Before writing or revising SQL, make "
+            "sure every table the query uses is in schema_read: call read_schema(tables=[...]) for the "
+            "ones that are only in table_index. Never assume a column name, type, join column, enum "
+            "value or business rule that schema_read does not show. Use read_sample to confirm real values decide the answer: unknown enum "
             "encodings, an ambiguous date/timestamp column, unclear 1:1 vs 1:N joins, or a filter "
             "that might match nothing. Before write, revise of organize SQL, ALWAYS check the sample "
             "values rather than assuming them even got the schema. Sample only as many tables as you need and at most 3 per "
@@ -435,7 +917,7 @@ class CoderPlanner:
             "read-only evidence: they do not mean the SQL was executed, and raw rows never go "
             "into SQL or into the visible answer. generate_sql is stateless and for read-query SQL; "
             "supply a complete question and reference_ids of available upstream drafts. Row dependencies "
-            "must stay within CTE/JOIN/subquery. Use write_sql/revise_sql for other SQL or composition. "
+            f"must stay within CTE/JOIN/subquery. Use {sql_writer} for other SQL; write_sql also composes drafts. "
             "In Ordinary mode one generate_sql draft is already the artifact: commit it as soon as "
             "it answers the request instead of regenerating the same SQL. "
             "Their drafts do not change the current SQL until commit_sql_revision(reference_id). "
@@ -445,9 +927,8 @@ class CoderPlanner:
             "reason; treat that code, not the wording, as the diagnosis. "
             "A rejection before execution is not a task failure: code TOOL_NOT_ALLOWED_IN_PHASE means "
             "pick another tool from `tools`, ACTION_OVERRIDES_CONTEXT means drop trusted-context "
-            "arguments, TOOL_ARGUMENT_MISSING means the listed required arguments were not passed, "
-            "and PLAN_SCOPE_CHANGED_REQUIRES_REPLAN means call request_replan. Never "
-            "repeat the same rejected action. "
+            "arguments, TOOL_ARGUMENT_MISSING means the listed required arguments were not passed. "
+            "Never repeat the same rejected action. "
             "If a generate_sql observation carries `fallback`, the draft is complete — review it and "
             "move on to the next node instead of regenerating the same draft. "
             "Every history entry carries retry_count (how many times that same action already "
@@ -458,8 +939,15 @@ class CoderPlanner:
             "repeating it ends the run immediately, so change the action instead. "
             "reply is the FINAL answer and immediately ends this run; do not use it for intermediate "
             "progress. Use summary for progress and request_clarification for human questions. "
-            "Explanation-only turns use reply without committing SQL. Finish (action:null) "
-            "only after a user-facing answer, a commit, or an explicit inability to continue. "
+            "summary reports progress only and never finishes the task. Reading schema, samples or "
+            "history supplies evidence, not completion of SQL work. Generate/revise the requested "
+            "SQL, commit it, then reply; an existing SQL is not this turn's delivery. "
+            "Explanation-only requests reply without changing SQL. For a verified no-op use "
+            "reply(verdict=no_change, evidence_refs=[...]); for a genuine blocker use verdict=blocked "
+            "with evidence, reason and unfinished work in instruction. Missing user information "
+            "normally uses request_clarification. Never promise or recommend a requested change "
+            "instead of doing it. A rejected completion means continue from existing evidence and "
+            "drafts; do not repeat successful reads or re-plan without an explicit Plan change request. "
             "A pending clarification may be partially answered; retain already confirmed answers. "
             "request_clarification questions must be objects {id,title,description,options:[{id,label}],"
             "recommended_option_id}. Offer 2-4 concrete choices per question whenever meaningful; "
@@ -471,30 +959,39 @@ class CoderPlanner:
             "not proof of a semantic change. Clarify ambiguous matches. Explicit sql_vN refs may be read directly. "
             "Distinguish undoing ONE historical change on CURRENT SQL (preserve all later unrelated edits) "
             "from rebuilding from an OLD SQL baseline (only when the user explicitly requests that). "
-            "revise_sql defaults to current SQL; base_reference selects a fully read historical baseline. "
+            + ("revise_sql defaults to current SQL; base_reference selects a fully read historical baseline. "
+               if self.context.has_sql else
+               "There is no committed SQL baseline; use run-local draft references when refining a draft. ") +
             "Pass relevant change/SQL refs in reference_ids for grounded modification or reply. "
             "A range read is not a full editing baseline. Read the full chosen baseline before editing. "
             "To go back to a historical version, call restore_revision with an absolute version, or with "
             "target='previous'|'first'; only when the user explicitly asks to restore/revert that version. "
-            "Deleting filters or changing historical metrics/grain in Plan mode still requires replan/review. "
             "Historical user intent is evidence of intent only; unrecorded reasons must be labeled inference. "
             "Do not call reply in the middle of a read-and-modify request: it ends this run. "
-            "For Plan publication provide graph:{nodes:[{id,title,question,kind:query|model,depends_on,"
-            "keywords,inputs,outputs}],edges:[]}; no SQL execution. "
             "A node's `question` and every generate_sql `question` are PURE BUSINESS SUB-QUESTIONS, in "
             "Ordinary mode just as in Plan mode: state the metric, grain, filters and time window in "
             "business wording only. They must never contain table names, column names, schema "
             "identifiers, aliases, physical field names or SQL fragments — physical naming is resolved "
             "later from the schema by the generator, not by you. "
-            "Classify business selection, joins, aggregations and candidate-row retrieval as query nodes; "
-            "model nodes cover DDL/DML, control flow and composition. Do not label business reads as model "
-            "to avoid generate_sql, or invent dummy queries for pure DDL/control tasks. Clarification "
-            "belongs before implementation, not as a SQL-producing Plan node. "
-            "Use the tools' declared arguments only."
-            "always call reply after the final answer to explain what the SQL does."
+            "Use the tools' declared arguments only. "
+            # A committed SQL is not a finished turn: the tool's return text is not an answer, and
+            # the run used to end on it with no explanation at all.
+            "A run that commits SQL is not finished until reply explains it: right after "
+            "commit_sql_revision returns, the next and only action is reply with one or two "
+            "business sentences — what the SQL returns, at which grain, with which filters, and "
+            "what the user should verify. Never end the turn on the commit observation, never "
+            "treat that observation as the answer, and never leave the user with only a draft id."
         )
         from .sql_coder_profiles import profile_rules
-        system += profile_rules(self.context)
+        system += "\n" + self.plan_rules() + profile_rules(self.context)
+        if not self.context.has_sql and "write_sql" in allowed:
+            # A hard constraint, stated once: with an empty workspace every sql_vN / base_reference
+            # the model invents is rejected, so it must not invent any.
+            system += ("\nworkspace_has_sql is false: no workspace SQL baseline exists. Create the first "
+                       "SQL using generate_sql for read queries, or write_sql for other SQL and composition. "
+                       "Refine existing drafts through their reference_ids with a new draft id. "
+                       "Omit base_reference; there is no sql_vN or 'current' version to cite. "
+                       "Commit the completed artifact, then reply.")
         system += ("\nMemory context contains selected definitions and query constraints with their original "
                    "validity ranges and applicability to this question. Decide how to use them for the requested "
                    "business period; gaps, overlaps or unspecified dates are context for your judgment. "
@@ -516,11 +1013,17 @@ class CoderPlanner:
             "latest_instruction": self.context.instruction, "goal": self.context.goal,
             "mode": self.context.mode, "phase": self.context.phase,
             "execute_plan": self.context.execute_plan,
+            "committed_this_run": self.context.committed,
+            "turn_deliverable": self.context.deliverable(),
             "output_lang": coder_lang(self.context),
             "coding_profile": self.context.coding_profile, "request_intent": self.context.request_intent,
             "target": self.context.target, "debug_evidence": self.context.debug_evidence,
             "dialect": self.context.dialect, "current_sql": self.context.current_sql,
-            "approved_or_draft_plan": self.context.plan,
+            "approved_or_draft_plan": self.context.plan_for_prompt(),
+            # The next node to implement, named with the tool that implements it. Without it the
+            # model has to derive the order from the graph and, when it cannot see a draft yet,
+            # invents a blocker instead of calling generate_sql.
+            "plan_next_node": self.context.next_plan_node(),
             "confirmed": self.context.confirmed, "clarification": self.context.clarification,
             "recent_context": self.context.conversation,
             "memory_clock": self.context.memory_clock,
@@ -530,6 +1033,15 @@ class CoderPlanner:
             "history_focus": list(self.context.history_refs.values())[-2:],
             "change_focus": list(self.context.history_changes.values())[-1:],
             "drafts": self.context.outputs,
+            # Empty current_sql / history_overview do not stop the model from assuming an earlier
+            # version exists; a boolean does.
+            "workspace_has_sql": bool(self.context.has_sql),
+            # Names up front; the columns live in the read_schema observations in `history`, so
+            # repeating them here would send the same bytes twice on every step.
+            "table_index": schema_index_of(self.context.schema),
+            # Both domains, named separately: commit_sql_revision only accepts drafts, while
+            # write_sql/revise_sql may also use a committed version as an editing baseline.
+            "committed_versions": committed_references(self.context),
             "history": self.history_entries(history),
             "retry_limit": self.max_retries,
             "tools": [self.tools[name].full_description for name in sorted(allowed)],
@@ -542,28 +1054,78 @@ class CoderPlanner:
         if "action" not in raw:
             raise CoderError("Agent did not return the next decision", code="AGENT_NO_DECISION")
         action = raw.get("action")
-        self.policy.scope_change = False
         if action is not None:
             if not isinstance(action, dict) or not isinstance(action.get("args", {}), dict):
                 raise CoderError("Invalid Agent action", code="AGENT_ACTION_INVALID")
-            self.policy.scope_change = bool(action.get("scope_change"))
             action = {"tool": str(action.get("tool") or ""), "args": action.get("args", {})}
+            if not self.context.turn_deliverable and raw.get("turn_deliverable") in ("sql_change", "plan", "explain"):
+                # Classified once: a turn does not become an explanation because the SQL got hard.
+                self.context.turn_deliverable = raw["turn_deliverable"]
             # No allowlist check here: a rejected tool must behave like any other failed step
             # (observation with a stable code, step ends, planner chooses again) instead of
             # aborting the whole run from inside the planner. The gate still runs in
             # SmartAgent._execute_tool and in each tool's own entry point.
-        elif not (self.context.committed or any(isinstance(step.observation, dict) and
-                  step.observation.get("answered") for step in history) or raw.get("summary")):
-            raise CoderError("Agent produced neither an answer nor SQL, so the run cannot be completed",
-                             code="AGENT_NO_OUTCOME")
-        key = json.dumps(action, sort_keys=True, ensure_ascii=False)
-        retries = sum(1 for step in history if json.dumps(step.action, sort_keys=True, ensure_ascii=False) == key
-                      and step.extract_error_reason())
+        if (action is None and self.context.request_intent != "sql_explain"
+                and self.context.plan_requires_coverage() and not self.context.committed):
+            # Ending with no action is the second way to "answer in prose": the reply guard never
+            # sees it. The contract is the same one commit_sql_revision enforces — an approved Plan
+            # must be implemented — so the next step is chosen here instead of ending the run.
+            pending_drafts = uncommitted_deliverables(self.context)
+            node = self.context.next_plan_node()
+            query_nodes = [item["id"] for item in (self.context.plan or {}).get("nodes", [])
+                           if item["kind"] == "query"]
+            ready = [key for key in query_nodes
+                     if self.context.outputs.get(key, {}).get("sql")]
+            if pending_drafts:
+                action = {"tool": "commit_sql_revision",
+                          "args": {"reference_id": pending_drafts[-1][0]}, "forced": True}
+            elif len(query_nodes) > 1 and len(ready) == len(query_nodes):
+                # Every branch exists and nobody pressed the last button: the Plan's final step is
+                # one write_sql that assembles them, so that is the step taken here.
+                action = {"tool": "write_sql",
+                          "args": {"instruction": "Compose the approved Plan into one SQL",
+                                   "node_id": "compose", "reference_ids": ready}, "forced": True}
+            elif len(query_nodes) == 1 and ready:
+                # One node is the whole deliverable: its draft can be committed as it is.
+                action = {"tool": "commit_sql_revision",
+                          "args": {"reference_id": ready[0]}, "forced": True}
+            elif node:
+                # The tool decides the argument shape: generate_sql takes the business question,
+                # write_sql takes an instruction. Passing one shape to both would be a self-made
+                # TOOL_ARGUMENT_MISSING on a plan whose next node is its composer.
+                tool = node.get("tool") or "generate_sql"
+                args = ({"node_id": node.get("id"), "question": node.get("question"),
+                         "inputs": node.get("inputs"), "outputs": node.get("outputs")}
+                        if tool == "generate_sql" else
+                        {"node_id": node.get("id"),
+                         "instruction": node.get("question") or "Implement the approved node"})
+                action = {"tool": tool, "args": args, "forced": True}
+        # Two different notions of "repeating myself":
+        #   failed call -> keyed on (tool, error code) only. Rewording the instruction is not a new
+        #                  attempt; one rejection must not be retried forever (the upstream run hit
+        #                  DRAFT_ID_INVALID four times that way).
+        #   successful call -> keyed on (tool, arguments). read_schema over different tables is
+        #                  genuine progress and ends the streak; the exact same read is not.
+        retries = 0
+        tool = (action or {}).get("tool")
+        streak_code = None
+        if tool:
+            for step in reversed(history):
+                observation = step.observation if isinstance(step.observation, dict) else {}
+                step_tool = (step.action or {}).get("tool")
+                code = observation.get("code")
+                if code:
+                    if step_tool != tool or (streak_code and code != streak_code):
+                        break
+                    streak_code = code
+                    retries += 1
+                    continue
+                if step_tool == tool and _same_call(step.action, action):
+                    continue
+                break
         summary = str(raw.get("summary") or "")[:600]
-        has_answer = self.context.committed or any(isinstance(step.observation, dict) and
-                    step.observation.get("answered") for step in history)
-        return Step(thought=summary if action is not None else "", action=action, retry_count=retries,
-                    completion_message_md=summary if action is None and not has_answer else "")
+        # A no-action summary is progress, never a completed user answer.
+        return Step(thought=summary, action=action, retry_count=retries)
 
 
 def _next_chunk(iterator):
@@ -612,45 +1174,74 @@ class CoderAgentSession:
             run = memory.workspace.get("run", context.run_id)
             context.memory_clock = {"reference_time": run["started_at"], "timezone": str(memory.timezone)}
         self.cancelled = cancelled
+        # Tool descriptions name the writer this workspace can actually use: an empty workspace has
+        # no baseline to revise, so pointing at revise_sql there is a dead reference.
+        sql_writer = "revise_sql" if context.has_sql else "write_sql"
         self.generator = generator
         self.schema_provider = schema_provider
         if schema_provider is None:
             raise TypeError("schema_provider is required")
         self.policy = CoderPolicy(context, cancelled)
         specs = [
-            ("read_schema", "Read the subject's real tables, columns, AI names, synonyms, join "
-             "columns, enum value lists and business rules", {}),
+            ("read_schema", "Read the columns of the tables this question needs. The payload already "
+             "carries table_index (table names + one-line description, no columns); this returns the "
+             f"full entry — columns, AI names, synonyms, join columns, enum values, rules — for 1-{SCHEMA_MAX_TABLES} "
+             "named tables only, and moves them into schema_read",
+             {"tables": f"1-{SCHEMA_MAX_TABLES} table names exactly as table_index writes them. "
+                        "There is no whole-dictionary call"}),
             ("read_sample", "Read real rows from up to 3 tables (default 50 rows each, all columns) "
              "to verify enum values, date coverage, join keys and NULLs against the schema; read only, "
              "never executes the user's SQL. A table is fetched once per run; asking again returns the "
              "cached rows",
-             {"tables": "1-3 table names exactly as they appear in read_schema",
+             {"tables": "1-3 table names exactly as they appear in table_index",
               "limit": "Rows per table, 1-50, default 50"}),
-            ("request_clarification", "Ask material questions and pause for the user's answer",
+            ("request_clarification", "Ask material questions and pause for the user's answer; "
+             "preserve Plan approval and resume the current task",
              {"questions": "1-5 objects: id,title,description,options:[{id,label}],recommended_option_id; user chooses or types manually",
-              "confirmed": "List of already confirmed facts",
-              "replan": "True only if approved scope/metric/dependencies have changed"}),
+              "confirmed": "List of already confirmed facts"}),
             ("publish_plan", "Publish Markdown plan and PAUSE for human review (Plan mode only); "
              "never for a simple edit once SQL already exists",
              {"graph": "Validated subproblem nodes and dependencies; each node question is a business "
               "sub-question with no table/column names", "summary": "Plan goal and constraints"}),
-            ("request_replan", "Return approved Plan to planning when the user changes its scope/metrics/dependencies",
-             {"reason": "The requested semantic change"}),
+            ("request_replan", "Return approved Plan to planning ONLY when the user explicitly asks "
+             "to change the Plan or its analysis steps; SQL debugging, optimization or semantic "
+             "changes alone do not authorize this tool",
+             {"reason": "The Plan change the user explicitly asked for"}),
             ("generate_sql", "Generate a read-query SQL draft; never execute it",
              {"question": "Pure business sub-question: metric, grain, filters, time window; never table "
-              "or column names", "node_id": "Unique draft id",
-              "reference_ids": "Upstream draft IDs or sql_vN", "inputs": "Required input contract",
+              "or column names",
+              "node_id": _NODE_ID_HELP,
+              "reference_ids": _REFERENCE_IDS_HELP, "inputs": "Required input contract",
               "outputs": "Expected SQL output contract"}),
             ("write_sql", "Stream a complete SQL draft or compose drafts",
-             {"instruction": "Writing instruction", "node_id": "Unique draft id", "reference_ids": "Upstream/history refs",
-              "base_reference": "Optional sql_vN explicitly chosen as editing baseline; must first read full SQL"}),
+             {"instruction": "Writing instruction", "node_id": _NODE_ID_HELP,
+              "reference_ids": _REFERENCE_IDS_HELP,
+              "base_reference": _BASE_REFERENCE_HELP}),
             ("revise_sql", "Revise current SQL or an explicitly selected fully read historical baseline",
-             {"instruction": "Revision instruction", "node_id": "Unique draft id", "reference_ids": "SQL/change evidence refs",
-              "base_reference": "Default current; use sql_vN only for explicit historical-baseline requests"}),
-            ("commit_sql_revision", "Commit an existing complete SQL draft as the current version",
-             {"reference_id": "An actual complete draft id"}),
-            ("reply", "Stream the final user-facing answer and end this run without changing SQL",
-             {"instruction": "What to explain", "reference_ids": "Optional selected SQL/change refs to explain or display"}),
+             {"instruction": "Revision instruction", "node_id": _NODE_ID_HELP,
+              "reference_ids": _REFERENCE_IDS_HELP,
+              "base_reference": _BASE_REFERENCE_HELP}),
+            ("commit_sql_revision", "The ONLY exit for a SQL deliverable. Every SQL you create or "
+             "change in this run must end with this call: until it is committed the user has no new "
+             "version and the change does not exist for them. Committing publishes the draft as the "
+             "workspace's current version — it is not validation and does not execute the query. "
+             "One commit per delivered draft; a committed version cannot be committed again",
+             {"reference_id": "A draft id from `drafts` (e.g. draft_1) — the SQL to deliver. "
+                              "Never sql_vN: those are already committed; to change one, call "
+                              f"{sql_writer} first and commit the draft id it returns"}),
+            ("reply", "Explain the SQL artifact, in prose, and end this run. Use it for what the "
+             "query does, why it is written that way, what changed between versions, or what is "
+             "blocking. Do NOT paste a complete SQL statement and do NOT use a ```sql block: a SQL "
+             f"deliverable goes through {sql_writer} and then commit_sql_revision, never "
+             "through this tool. Explain in pieces — one clause or one CTE at a time, quoting only "
+             "the fragment under discussion",
+             {"instruction": "What to explain about the SQL (prose, no whole statement, no ```sql block)",
+              "reference_ids": "Optional selected SQL/change refs to explain or display",
+              "verdict": "delivered (default), no_change (verified existing SQL needs no edit), or blocked (unfinished)",
+              "evidence_refs": "Required for no_change/blocked: [{kind:sql,reference:sql_vN}, "
+                               "{kind:schema,table:name}, {kind:sample,table:name}, {kind:debug}, "
+                               "or {kind:observation,step:1-based current history step}]. Instruction must "
+                               "explain the reason and, for blocked, remaining work"}),
             ("search_sql_history", "Find candidate past SQL changes using intent, SQL clauses or objects; metadata only",
              {"query": "Free-text description or keywords; empty lists recent changes", "cursor": "Optional older-version cursor",
               "limit": "1-20, default 5", "date_from": "Optional inclusive YYYY-MM-DD (resolve dates yourself)",
@@ -710,7 +1301,7 @@ class CoderAgentSession:
         await self.emit("message.end", {"message_id": message_id, "artifact": artifact, "temporary": temporary})
         return message_id
 
-    async def stream_message(self, system, payload, thinking=None):
+    async def stream_message(self, system, payload, thinking=None, purpose="reply"):
         # `thinking=None` follows the workspace switch; explanation replies pass False because the
         # user wants the answer, not the reasoning trace.
         reasoning_enabled = self.context.thinking_applied if thinking is None else bool(thinking)
@@ -746,7 +1337,9 @@ class CoderAgentSession:
 
         iterator = iter(self.model.stream(system, payload, thinking=reasoning_enabled,
                                           yield_reasoning=reasoning_enabled,
-                                          tag=f"coder.stream phase={self.context.phase}"))
+                                          # purpose pairs this call with the step that asked for it:
+                                          # the planner's own calls already carry step=N in their tag.
+                                          tag=f"coder.stream phase={self.context.phase} purpose={purpose}"))
         try:
             while True:
                 self.check_cancel()
@@ -773,9 +1366,58 @@ class CoderAgentSession:
             await self.emit("reasoning.end", {"message_id": reasoning_id, "chars": reasoning_chars})
         return message_id, "".join(parts).strip()
 
-    async def read_schema(self):
+    async def _load_schema(self):
+        """Load the dictionary once per run: the full copy stays server-side for validation and
+        for the table index; only the requested tables are ever shown to the model."""
         self.context.schema = await asyncio.to_thread(db_thread, self.schema_provider.load)
-        return {"status": "success", "schema": self.context.schema}
+        return self.context.schema
+
+    def schema_read_payload(self):
+        """The full entries of the tables this run actually read, in read order."""
+        dictionary = (self.context.schema or {}).get("tables") or {}
+        return {name: dictionary[name] for name in self.context.schema_read if name in dictionary}
+
+    async def read_schema(self, tables):
+        """Read the columns of the named tables — never the whole dictionary.
+
+        The planner already has `table_index` (names + one-line description); this returns the
+        full entry for the tables the question actually uses and remembers them in `schema_read`,
+        which is what the SQL writer and the explainer receive.
+        """
+        if not self.context.schema:
+            await self._load_schema()
+        dictionary = (self.context.schema or {}).get("tables") or {}
+        names = tables if isinstance(tables, list) else [tables]
+        names = [str(name).strip() for name in names if str(name or "").strip()]
+        if not names:
+            raise CoderError(
+                "read_schema needs the table names to read; the table index is already in the payload",
+                code="SCHEMA_TABLES_REQUIRED",
+                params={"available": sorted(dictionary)[:40],
+                        "fix": 'call read_schema(tables=["<name from table_index>", ...])'})
+        if len(names) > SCHEMA_MAX_TABLES:
+            raise CoderError(f"At most {SCHEMA_MAX_TABLES} tables can be read per call",
+                             code="SCHEMA_TABLE_LIMIT",
+                             params={"max_tables": SCHEMA_MAX_TABLES, "received": len(names)})
+        known = {str(name).lower(): str(name) for name in dictionary}
+        resolved, unknown = [], []
+        for name in names:
+            actual = name if name in dictionary else known.get(name.lower())
+            if not _sample_ident_ok(name) or not actual:
+                unknown.append(name)
+                continue
+            if actual not in resolved:
+                resolved.append(actual)
+        if unknown:
+            raise CoderError("Some tables are not in this subject's dictionary",
+                             code="SCHEMA_TABLE_UNKNOWN",
+                             params={"tables": unknown, "available": sorted(known.values())[:40],
+                                     "fix": "use the exact names from table_index"})
+        subset = {name: dictionary[name] for name in resolved}
+        for name in resolved:
+            if name not in self.context.schema_read:
+                self.context.schema_read.append(name)
+        return {"status": "success", "count": len(resolved), "tables": subset}
 
     # --- read_sample ---------------------------------------------------------
     def _sample_tables(self, tables):
@@ -841,7 +1483,7 @@ class CoderAgentSession:
             raise CoderError("Reading sample rows is disabled in this deployment", code="SAMPLE_DISABLED")
         if not (self.context.schema or {}).get("tables"):
             # Sampling is a schema cross-check, so load the dictionary first instead of refusing.
-            await self.read_schema()
+            await self._load_schema()
         names = self._sample_tables(tables)
         rows_limit = self._sample_limit(limit)
         samples, failures = [], []
@@ -892,20 +1534,29 @@ class CoderAgentSession:
             evidence.append({"table": table, "columns": observation.get("columns") or [],
                              "rows": rows[:SAMPLE_EVIDENCE_ROWS],
                              "truncated": len(rows) > SAMPLE_EVIDENCE_ROWS or observation.get("truncated")})
-        while evidence and len(json.dumps(evidence, ensure_ascii=False).encode()) > SAMPLE_EVIDENCE_BYTES:
+        # Sample rows carry Decimal/date/timedelta values straight from the driver; the size
+        # check must serialize them the same way the context does, not raise on them.
+        while evidence and len(json.dumps(evidence, ensure_ascii=False, default=json_default).encode()) > SAMPLE_EVIDENCE_BYTES:
             evidence.pop(0)
         return evidence
 
-    async def request_clarification(self, questions, confirmed=None, replan=False):
+    async def request_clarification(self, questions, confirmed=None):
+        if self.context.clarification_rounds >= CLARIFICATION_ROUNDS_MAX:
+            # The answer is already in `confirmed`; asking again only delays the artifact. Refusing
+            # inside the tool lets the planner read the code and switch to publish_plan/revise_sql,
+            # instead of failing while the checkpoint is being saved.
+            # Name a tool this stage actually offers: after a plan is approved, or in an empty
+            # workspace, revise_sql is not in `allowed` and naming it sends the model into a
+            # TOOL_NOT_ALLOWED_IN_PHASE loop.
+            next_tool = self.policy.next_delivery_tool()
+            raise CoderError("The answers are already confirmed; ask nothing further",
+                             code="CLARIFICATION_NO_PROGRESS",
+                             params={"rounds": self.context.clarification_rounds,
+                                     "next": next_tool,
+                                     "fix": f"apply the confirmed answers now with {next_tool}"})
         questions = normalize_coder_questions(questions)
         if isinstance(confirmed, list):
             self.context.confirmed = merge_confirmed(self.context.confirmed, confirmed)
-        if replan and self.context.mode == "plan":
-            await asyncio.to_thread(db_thread, self.store.mark_replanning, self.context,
-                                    "The requirement is unclear; confirm the plan again")
-            self.context.phase = "planning"
-            self.context.execute_plan = False
-            self.context.outputs.clear()
         return {"status": "review_ready", "questions": questions}
 
     async def publish_plan(self, graph, summary="", _origin="generated"):
@@ -916,7 +1567,8 @@ class CoderAgentSession:
             f"{target_language_name(coder_lang(self.context))}. "
             "Do not write SQL, a tree or a diagram; the application appends the authoritative "
             "dependency tree. Do not claim runtime validation.",
-            {"goal": self.context.goal, "summary": summary, "confirmed": self.context.confirmed, "graph": graph})
+            {"goal": self.context.goal, "summary": summary, "confirmed": self.context.confirmed, "graph": graph},
+            purpose="plan")
         tree = "\n\n" + render_plan_tree(graph, coder_lang(self.context))
         await self.emit("message.delta", {"message_id": message_id, "text": tree})
         self.check_cancel()
@@ -924,21 +1576,38 @@ class CoderAgentSession:
                 "candidate": {"markdown": intro + tree, "graph": graph, "origin": _origin}}
 
     async def request_replan(self, reason):
+        # Only an explicit Plan change gets here (the prompt and the tool description say so).
+        # Refusing while nodes are unimplemented deadlocked that explicit request against the
+        # implementation contract, so the decision is left to the user's instruction.
         self.policy.before_tool("request_replan", {})
         await asyncio.to_thread(db_thread, self.store.mark_replanning, self.context, reason)
         self.context.phase = "planning"
         self.context.execute_plan = False
         self.context.outputs.clear()
+        # The new Plan re-decides coverage: carrying the old node ids would let a re-approved
+        # plan look implemented before any of its nodes were generated.
+        self.context.pending_implementation = {}
+        self.context.committed_query_ids = []
+        self.context.committed_plan_coverage = {}
         await self.message(coder_t(self.context, "coder_msg_replan", reason=reason))
         return {"status": "success", "phase": "planning"}
 
     async def references(self, reference_ids, *, require_full=True):
         if not isinstance(reference_ids, list) or len(reference_ids) > 30:
-            raise CoderError("reference_ids must be a list of at most 30 items", code="REFERENCE_IDS_INVALID")
+            raise CoderError("reference_ids must be a list of at most 30 items", code="REFERENCE_IDS_INVALID",
+                             params={"received_type": type(reference_ids).__name__,
+                                     "fix": 'pass an array such as [] or ["draft_1"]'})
         result = []
         for key in reference_ids:
             key = str(key)
             if re.fullmatch(r"sql_v[1-9]\d*", key):
+                if not self.context.has_sql or sql_version(key) > self.context.sql_version:
+                    raise CoderError(
+                        f"There is no {key} in this workspace",
+                        code="REFERENCE_VERSION_NOT_FOUND",
+                        params={"received": key, "valid": available_references(self.context)[:10],
+                                "latest": self.context.sql_version if self.context.has_sql else None,
+                                "fix": "reference an existing version, or omit the field"})
                 revision = self.context.history_refs.get(key)
                 if not revision or (require_full and not revision.get("full_loaded")):
                     revision = await self.read_sql(key)
@@ -953,8 +1622,26 @@ class CoderAgentSession:
                 self.check_plan_draft(key, self.context.outputs[key])
                 result.append({"id": key, **self.context.outputs[key]})
             else:
-                raise CoderError(f"Missing upstream SQL: {key}; complete the earlier steps or clarify first",
-                                 code="UPSTREAM_SQL_MISSING")
+                # Every rejection here must name what was received, what is legal and what to do:
+                # a bare "missing upstream SQL" is what kept the model retrying the same item.
+                valid = available_references(self.context)[:10]
+                if re.fullmatch(r"sql_v0+", key):
+                    raise CoderError(
+                        "SQL versions start at v1; there is no v0 in this workspace",
+                        code="REFERENCE_VERSION_ZERO",
+                        params={"received": key, "valid": valid,
+                                "fix": "omit reference_ids when there is no upstream draft"})
+                if re.fullmatch(r"[A-Za-z_][\w$]*\.[A-Za-z_][\w$]*", key):
+                    raise CoderError(
+                        f"'{key}' looks like a table name; reference_ids only takes draft ids or sql_vN",
+                        code="REFERENCE_LOOKS_LIKE_TABLE",
+                        params={"received": key, "valid": valid,
+                                "fix": "remove this item; physical table names belong inside the SQL"})
+                raise CoderError(
+                    f"Missing upstream SQL: {key}",
+                    code="UPSTREAM_SQL_MISSING",
+                    params={"received": key, "valid": valid,
+                            "fix": "omit reference_ids when there is no upstream draft"})
         return result
 
     def plan_stamp(self):
@@ -980,9 +1667,7 @@ class CoderAgentSession:
                             ("sql", "plan_stamp", "base_sql_version", "node_ids", "query_ids")])
 
     def plan_requires_coverage(self):
-        return self.context.mode == "plan" and bool(
-            self.context.execute_plan or not self.context.current_sql or
-            any(draft.get("node_ids") for draft in self.context.outputs.values()))
+        return self.context.plan_requires_coverage()
 
     async def plan_references(self, node_id, reference_ids, tool):
         """Resolve Plan-owned requirements at the tool boundary, so failures reach the planner."""
@@ -995,10 +1680,35 @@ class CoderAgentSession:
         if self.context.mode == "plan":
             if tool == "generate_sql" and (not node or node["kind"] != "query"):
                 raise CoderError("A query draft must map to a query node of the approved plan",
-                                 code="GENERATE_NODE_NOT_IN_PLAN")
+                                 code="GENERATE_NODE_NOT_IN_PLAN",
+                                 params={"received": node_id,
+                                         "valid_node_ids": [key for key, item in nodes.items()
+                                                            if item["kind"] == "query"]})
             if tool == "write_sql" and node and node["kind"] != "model":
-                raise CoderError("A query node must use generate_sql; write_sql is for model nodes or composition",
-                                 code="PLAN_NODE_TOOL_MISMATCH", params={"node": node_id})
+                query_nodes = [key for key, item in nodes.items() if item["kind"] == "query"]
+                ready = [key for key in query_nodes
+                         if self.context.outputs.get(key, {}).get("sql")]
+                if len(query_nodes) > 1 and len(ready) == len(query_nodes):
+                    # The model wants the final assembly and only had node ids to type. Treat it
+                    # as compose (node=None → the composer branch below fills reference_ids with
+                    # every query draft) and say so in the observation instead of refusing it.
+                    self.context.compose_notice = {"requested_node": node_id, "composed_from": ready}
+                    node = None
+                    refs = list(dict.fromkeys([*ready, *refs]))
+                else:
+                    self.context.pending_implementation = {"nodes": [node_id], "tool": "generate_sql"}
+                    # Hand over the exact next call: refusing with "use generate_sql" alone does
+                    # not tell the model what to type, and it retries the same call.
+                    raise CoderError("A query node must use generate_sql; write_sql is for model nodes or composition",
+                                     code="PLAN_NODE_TOOL_MISMATCH",
+                                     params={"node": node_id,
+                                             "call": json.dumps(
+                                                 {"tool": "generate_sql",
+                                                  "args": {"node_id": node_id,
+                                                           "question": node.get("question"),
+                                                           "inputs": node.get("inputs"),
+                                                           "outputs": node.get("outputs")}},
+                                                 ensure_ascii=False)})
             if node:
                 dependencies = node.get("depends_on", [])
                 missing = [key for key in dependencies if not self.context.outputs.get(key, {}).get("sql")]
@@ -1015,8 +1725,12 @@ class CoderAgentSession:
                                      code="PLAN_NODES_INCOMPLETE", params={"nodes": missing})
                 refs = list(dict.fromkeys([*nodes, *refs]))
         references = await self.references(refs)
-        if self.context.mode == "plan" and (node_id in refs or any(
-                node_id in ref.get("draft_dependencies", {}) for ref in references)):
+        # A call that was just rewritten into the final compose legitimately lists the draft id it
+        # named, so it must not be mistaken for a draft depending on itself.
+        notice = self.context.compose_notice or {}
+        if self.context.mode == "plan" and notice.get("requested_node") != node_id and (
+                node_id in refs or any(
+                    node_id in ref.get("draft_dependencies", {}) for ref in references)):
             raise CoderError("A draft cannot depend on itself; use a different composition draft id",
                              code="PLAN_DRAFT_SELF_REFERENCE")
         return node, references
@@ -1047,11 +1761,33 @@ class CoderAgentSession:
                 "node_ids": list(dict.fromkeys(node_ids)), "query_ids": list(dict.fromkeys(query_ids)),
                 "draft_dependencies": dependencies}
 
+    def _stamp_draft(self, payload):
+        """Number a draft by write order so "the latest draft" is answerable.
+
+        A clarification round-trip restores drafts from the checkpoint, so the counter has to
+        continue above whatever is already there instead of restarting at 1.
+        """
+        highest = max((item.get("sequence") or 0 for item in (self.context.outputs or {}).values()),
+                      default=0)
+        self.context.draft_seq = max(self.context.draft_seq, highest) + 1
+        payload["sequence"] = self.context.draft_seq
+        return payload
+
     def draft_id(self, node_id):
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", str(node_id)):
-            raise CoderError("Invalid draft id", code="DRAFT_ID_INVALID")
-        if re.fullmatch(r"(?:sql_v|change_sql_v)[1-9]\d*", str(node_id)):
-            raise CoderError("Draft id may not use the historical reference namespace", code="DRAFT_ID_RESERVED")
+        text = str(node_id)
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,39}", text):
+            raise CoderError(
+                f"Invalid draft id '{text[:60]}' ({len(text)} chars)",
+                code="DRAFT_ID_INVALID",
+                params={"received": text[:60], "length": len(text), "max_length": 40,
+                        "pattern": "letters/digits/underscore, must start with a letter",
+                        "example": "draft_1",
+                        "fix": "shorten it to at most 40 characters"})
+        if re.fullmatch(r"(?:sql_v|change_sql_v)[1-9]\d*", text):
+            raise CoderError(
+                "Draft id may not reuse the historical reference namespace",
+                code="DRAFT_ID_RESERVED",
+                params={"received": text, "fix": "use a plain id such as draft_1"})
 
     @staticmethod
     def source_references(references):
@@ -1076,14 +1812,26 @@ class CoderAgentSession:
         return {"status": "success", **result}
 
     def normalize_reference(self, reference):
+        # Without committed SQL there is nothing "current"/"previous"/"first" can point at, and
+        # building sql_v0 from the starting counter produces a reference that can never be valid.
+        # Say so once, with the reason and the way out, instead of handing the model a dead word.
+        if not self.context.has_sql:
+            raise CoderError(
+                "This workspace has no committed SQL yet; write a fresh draft and omit the reference",
+                code="NO_CURRENT_SQL",
+                params={"received": str(reference), "has_sql": False,
+                        "fix": "omit base_reference / reference_ids, or call write_sql without them"})
         aliases = {"current": f"sql_v{self.context.sql_version}",
                    "previous": f"sql_v{self.context.sql_version - 1}",
                    "first": self.context.history_overview.get("first_ref"),
                    "first_generated": self.context.history_overview.get("first_generated_ref")}
         normalized = aliases.get(reference, reference) if isinstance(reference, str) else None
-        if not normalized:
-            raise CoderError("Cannot reliably locate that historical SQL; search history or clarify the change",
-                             code="HISTORY_REFERENCE_UNRESOLVED")
+        if not normalized or normalized == "sql_v0" or normalized.startswith("sql_v-"):
+            raise CoderError(
+                "There is no earlier version to point at in this workspace",
+                code="NO_PREVIOUS_SQL",
+                params={"received": str(reference), "latest": self.context.sql_version,
+                        "fix": "use the current version, or read the history first"})
         sql_version(normalized)
         return normalized
 
@@ -1124,9 +1872,10 @@ class CoderAgentSession:
         # `complete` records only that this draft was not verified as a composed artifact; it is
         # informational. Commit decides from the plan graph and this draft's own dependencies
         # (see uncomposed_draft_dependencies), never from a cross-draft counter.
-        self.context.outputs[node_id] = {"sql": sql, "contract": contract, "complete": False,
+        self.context.outputs[node_id] = self._stamp_draft({
+            "sql": sql, "contract": contract, "complete": False,
             "query_ids": list(dict.fromkeys([node_id, *[key for ref in upstream for key in ref.get("query_ids", [])]])),
-            "provenance": {"origin": "generated", "source_refs": self.source_references(upstream)}, **coverage}
+            "provenance": {"origin": "generated", "source_refs": self.source_references(upstream)}, **coverage})
         message_id = await self.message(
             coder_t(self.context, "coder_msg_draft_generated", node_id=node_id) + f"\n\n```sql\n{sql}\n```",
             temporary=True)
@@ -1169,7 +1918,9 @@ class CoderAgentSession:
         payload = {"goal": self.context.goal, "latest_instruction": self.context.instruction,
                    "subproblem": question, "required_inputs": inputs, "expected_outputs": outputs,
                    "dialect": self.context.dialect, "confirmed": self.context.confirmed,
-                   "schema": self.context.schema, "approved_plan": self.context.plan,
+                   "table_index": schema_index_of(self.context.schema),
+                   "schema_read": self.schema_read_payload(),
+                   "approved_plan": self.context.plan_for_prompt(),
                    "plan_node": node, "upstream_contracts_and_sql": upstream,
                    "fallback_from": cause,
                    "sample_evidence": self.sample_evidence()}
@@ -1181,27 +1932,34 @@ class CoderAgentSession:
                                temporary=True)
         return await self._stream_artifact(system, payload)
 
-    async def _stream_artifact(self, system, payload):
-        """Stream one artifact and return its single ```sql block.
+    async def _stream_artifact(self, system, payload, purpose="sql"):
+        """Stream one artifact and return its single SQL.
 
         Shared by write_sql and the generate_sql fallback so both keep the same UI events
         (temporary streamed message, then the parsed SQL).
         """
-        message_id, markdown = await self.stream_message(system, payload)
+        message_id, markdown = await self.stream_message(system, payload, purpose=purpose)
         await self.emit("message.end", {"message_id": message_id, "temporary": True})
-        matches = re.findall(r"```sql\s*\n([\s\S]*?)```", markdown, flags=re.I)
-        if len(matches) != 1 or not matches[0].strip():
+        sql = single_sql_block(markdown)
+        if sql is None:
             raise CoderError("The model did not return one complete SQL block; the current SQL is unchanged",
                              code="SQL_BLOCK_INVALID")
-        return matches[0].strip(), message_id
+        return sql, message_id
 
     async def write_sql(self, instruction, node_id, reference_ids=None, base_reference=None):
         self.policy.before_tool("write_sql", {})
         self.draft_id(node_id)
         node, references = await self.plan_references(node_id, reference_ids, "write_sql")
-        base_ref = self.normalize_reference(base_reference) if base_reference else (
-            f"sql_v{self.context.sql_version}" if self.context.sql_version else None)
-        if base_reference:
+        # An empty workspace has no editing baseline. A model that asks for "current" here means
+        # "write the first draft", so the request is honoured by ignoring the baseline rather than
+        # rejecting the call — rejecting it would only make it retry the same impossible request.
+        if not self.context.has_sql:
+            base_ref = None
+        elif base_reference:
+            base_ref = self.normalize_reference(base_reference)
+        else:
+            base_ref = f"sql_v{self.context.sql_version}"
+        if base_reference and self.context.has_sql:
             base = self.context.history_refs.get(base_ref)
             if not base or not base.get("full_loaded"):
                 raise CoderError("The historical editing baseline was not read in full; call read_sql(scope=full)",
@@ -1219,9 +1977,10 @@ class CoderAgentSession:
             writing_evidence = {}
         from .sql_coder_profiles import profile_rules
         system = (
-            "You are a DBA SQL coding assistant. Produce a brief change explanation and ONE complete SQL "
-            "artifact inside a ```sql fenced block, in "
-            f"{target_language_name(coder_lang(self.context))}. Preserve confirmed filters, "
+            f"You are a DBA SQL coding assistant. Answer in {target_language_name(coder_lang(self.context))} "
+            "with ONE ```sql fenced block holding the complete SQL, and put any change explanation in a "
+            "short sentence outside that block. Never wrap the SQL in JSON, in an object, or in a named "
+            "field: the fenced block is the only accepted form. Preserve confirmed filters, "
             "aggregation grain and reference contracts. Compose dependencies in SQL using CTE/JOIN/subquery "
             "or procedure flow. Support queries, DDL/DML, functions, scripts, procedures and local repairs. "
             "When plan_node is provided, implement its approved question, inputs and outputs; "
@@ -1241,7 +2000,10 @@ class CoderAgentSession:
              "current_sql": base_sql, "editing_base": {"reference_id": base_ref, "sql": base_sql},
              "instruction_precedence": "The latest explicit change overrides conflicting older conditions while the rest are kept; a targeted undo preserves later unrelated edits",
              "confirmed": self.context.confirmed,
-             "schema": self.context.schema, "approved_plan": self.context.plan,
+             # Names up front; columns only for what this run actually read.
+             "table_index": schema_index_of(self.context.schema),
+             "schema_read": self.schema_read_payload(),
+             "approved_plan": self.context.plan_for_prompt(),
              "sample_evidence": self.sample_evidence(),
              "target": writing_target, "debug_evidence": writing_evidence,
              "references": references, "conversation": self.context.conversation}
@@ -1249,15 +2011,26 @@ class CoderAgentSession:
         sql, message_id = await self._stream_artifact(system, payload)
         sources = [base_ref] if base_ref else []
         sources += self.source_references(references)
-        self.context.outputs[node_id] = {"sql": sql, "contract": instruction,
+        self.context.outputs[node_id] = self._stamp_draft({
+            "sql": sql, "contract": instruction,
             "query_ids": list(dict.fromkeys(key for ref in references for key in ref.get("query_ids", []))),
             "complete": True, "message_id": message_id,
             "provenance": {"origin": "revision" if base_ref else "generated", "editing_base_ref": base_ref,
                            "source_refs": list(dict.fromkeys(sources)),
-                           "change_refs": [ref["id"] for ref in references if ref.get("change_ref")]}, **coverage}
-        return {"status": "success", "reference_id": node_id, "sql": sql, "complete": True}
+                           "change_refs": [ref["id"] for ref in references if ref.get("change_ref")]}, **coverage})
+        notice = self.context.compose_notice
+        self.context.compose_notice = {}
+        result = {"status": "success", "reference_id": node_id, "sql": sql, "complete": True}
+        if notice:
+            result.update({
+                "composed": True, "composed_from": notice.get("composed_from") or [],
+                "note": f'write_sql(node_id="{notice.get("requested_node")}") was executed as the '
+                        "final compose, not as the implementation of that node: commit this draft."})
+        return result
 
     async def revise_sql(self, **kwargs):
+        # Same gate as a tool call: a programmatic caller must not skip the baseline check.
+        self.policy.before_tool("revise_sql", kwargs)
         return await self.write_sql(**kwargs)
 
     def uncomposed_draft_dependencies(self, draft):
@@ -1285,7 +2058,35 @@ class CoderAgentSession:
         self.policy.before_tool("commit_sql_revision", {})
         draft = self.context.outputs.get(reference_id)
         if not draft or not draft.get("sql"):
-            raise CoderError("Cannot commit a missing SQL draft", code="DRAFT_MISSING")
+            # Name what was received, what is legal now and what to do next: the bare message made
+            # the model retry the same id four times and then answer "already updated" instead.
+            drafts = draft_references(self.context)
+            received = str(reference_id)
+            if re.fullmatch(r"sql_v[1-9]\d*", received) and self.context.has_sql:
+                raise CoderError(
+                    f"{received} is already a committed version; commit_sql_revision only takes a "
+                    "draft from this run",
+                    code="DRAFT_MISSING",
+                    params={"received": received, "valid_drafts": drafts[:10],
+                            # omit base_reference: revise_sql edits the current SQL by default, and
+                            # naming a historical baseline would demand read_sql(scope=full) first.
+                            "fix": "call revise_sql with the change you want (it edits the current "
+                                   "SQL by default), then commit the draft id it returns"})
+            raise CoderError(
+                "Cannot commit a missing SQL draft",
+                code="DRAFT_MISSING",
+                params={"received": received, "valid_drafts": drafts[:10],
+                        "fix": (f'commit_sql_revision(reference_id="{drafts[-1]}")' if drafts else
+                                f"no draft exists in this run yet: call "
+                                f"{self.policy.next_delivery_tool()} to produce the required artifact, "
+                                "then commit its draft id")})
+        if draft.get("committed"):
+            raise CoderError(
+                f"{reference_id} is already the current version; a committed draft cannot be "
+                "committed again",
+                code="DRAFT_ALREADY_COMMITTED",
+                params={"received": str(reference_id), "valid_drafts": draft_references(self.context)[:10],
+                        "fix": "call revise_sql for a further change, or reply to explain the delivered version"})
         self.check_plan_draft(reference_id, draft)
         provenance = draft.get("provenance") or {}
         # All approved Plans follow the same node routing/composition contract. Ordinary
@@ -1293,18 +2094,39 @@ class CoderAgentSession:
         if self.plan_requires_coverage() and provenance.get("origin") != "restore":
             required = {node["id"] for node in (self.context.plan or {}).get("nodes", [])
                         if node["kind"] == "query"}
-            coverage = set(draft.get("query_ids", []))
-            if required - coverage:
-                # The plan being executed decides the node types, so the offender and the two
-                # legal resolutions are named explicitly. Without them the model can only retry
-                # the same rejected commit until the run is hard-stopped.
-                missing = sorted(required - coverage)
+            draft_coverage = set(draft.get("query_ids", []))
+            if required - draft_coverage:
+                generated = {key for key, item in self.context.outputs.items()
+                             if item.get("sql") and key in required}
+                if not (required - generated):
+                    # Every node has a draft, but the one being committed is a single branch: the
+                    # deliverable is the assembled artifact, never a branch.
+                    compose = {"tool": "write_sql",
+                               "args": {"node_id": "compose",
+                                        "instruction": "Compose the approved Plan into one SQL",
+                                        "reference_ids": sorted(generated)}}
+                    raise CoderError(
+                        f"Draft {reference_id} covers only {sorted(draft_coverage) or 'nothing'}; the "
+                        f"approved Plan needs all of {sorted(required)} in one artifact. Assemble them "
+                        "with one write_sql and commit that draft.",
+                        code="PLAN_COMPOSE_REQUIRED",
+                        params={"draft": reference_id, "draft_coverage": sorted(draft_coverage),
+                                "required": sorted(required), "call": json.dumps(compose, ensure_ascii=False)})
+                # The plan being executed decides the node types, so the offender and the legal
+                # resolutions are named explicitly. Without them the model can only retry the same
+                # rejected commit until the run is hard-stopped.
+                missing = sorted(required - draft_coverage)
+                present = [f"{node_id}={draft_id}"
+                           for draft_id, item in self.context.outputs.items()
+                           for node_id in item.get("node_ids", [])]
+                next_node = (self.context.next_plan_node() or {}).get("id") or (missing[0] if missing else None)
                 raise CoderError(
                     "The approved plan types these nodes as query nodes, and they have no "
                     f"generated SQL yet: {', '.join(missing)}. Call generate_sql for each of them, "
-                    "or call request_replan if the plan's node types themselves must change.",
+                    "then compose and commit the complete SQL.",
                     code="SP_QUERY_NODES_MISSING" if self.context.coding_profile == "sp" else "PLAN_QUERY_NODES_MISSING",
-                    params={"nodes": missing, "retry_with": ["generate_sql", "request_replan"]})
+                    params={"nodes": missing, "present": present, "next_node": next_node,
+                            "retry_with": ["generate_sql", "write_sql", "commit_sql_revision"]})
             missing_nodes = sorted({node["id"] for node in (self.context.plan or {}).get("nodes", [])}
                                    - set(draft.get("node_ids", [])))
             if missing_nodes:
@@ -1338,6 +2160,10 @@ class CoderAgentSession:
         committed = await asyncio.to_thread(db_thread, self.store.commit_sql, draft["sql"], self.context)
         self.context.current_sql = draft["sql"]
         self.context.sql_version = committed["version"]
+        # The workspace holds SQL from this point in the run: without this, a later reference to
+        # the version just committed ("explain sql_v1", a revise on the current SQL) is rejected as
+        # a version that does not exist, which is what produced 120 such refusals in the first pass.
+        self.context.has_sql = True
         self.context.committed_query_ids = list(draft.get("query_ids") or [])
         self.context.committed_plan_coverage = self.context.commit_provenance.get("plan_coverage", {})
         self.context.execute_plan = False
@@ -1345,6 +2171,9 @@ class CoderAgentSession:
         self.context.target = resolve_target(draft["sql"], self.context.sql_version, {})
         self.context.debug_evidence = {}
         self.context.committed = True
+        # The draft is now a version: it stops counting as "owed to the user", and committing it
+        # again would create a duplicate version with identical content.
+        draft["committed"] = True
         await self.emit("work_record.committed", {"revision": committed,
                                                "verification_status": "unverified"})
         if draft.get("message_id"):
@@ -1366,7 +2195,34 @@ class CoderAgentSession:
                                            "if not, compose them with write_sql"}]
         return result
 
-    async def reply(self, instruction, reference_ids=None):
+    def _absorb_reply_sql(self, answer, message_id):
+        """A reply carrying the whole answer's SQL is a delivery, not an explanation.
+
+        Keep it as a draft so the commit path — or the end-of-run auto-commit — can put it in the
+        editor; otherwise the SQL lives only in the chat while the editor keeps the old version.
+        Left alone when the turn already has a draft (the existing guard covers that), when the
+        intent is explanation, when a Plan still owes query nodes, or when the answer merely
+        repeats the current SQL.
+        """
+        if (self.context.committed or not self.context.permits_autocommit()
+                or draft_references(self.context) or self.plan_requires_coverage()):
+            return None
+        sql = single_sql_block(answer)
+        if not sql:
+            return None
+        if " ".join(sql.split()) == " ".join((self.context.current_sql or "").split()):
+            return None
+        node_id, index = "draft_reply_1", 1
+        while node_id in self.context.outputs:
+            index += 1
+            node_id = f"draft_reply_{index}"
+        self.context.outputs[node_id] = self._stamp_draft({
+            "sql": sql, "contract": self.context.instruction, "complete": True,
+            "message_id": message_id, "query_ids": [],
+            "provenance": {"origin": "reply_extracted", "source_refs": []}})
+        return node_id
+
+    async def reply(self, instruction, reference_ids=None, verdict="delivered", evidence_refs=None):
         if reference_ids is None:
             reference_ids = [] if self.context.committed else [
                 *list(self.context.history_refs)[-1:], *list(self.context.history_changes)[-1:]]
@@ -1383,21 +2239,38 @@ class CoderAgentSession:
         from .sql_coder_profiles import profile_rules
         message_id, answer = await self.stream_message(
             "Answer this SQL question in Markdown in "
-            f"{target_language_name(coder_lang(self.context))}. Explain or give concise guidance; "
+            f"{target_language_name(coder_lang(self.context))}. Explain the delivered work, a verified "
+            "no_change, or a genuine blocked result according to verdict. Never promise, recommend "
+            "or restate a SQL change the user asked you to perform as if it were delivered. "
+            "For blocked, state the reason and unfinished work. For no_change, explain why the "
+            "existing SQL needs no change using the evidence. "
             "do not claim database runtime validation and do not output a hidden reasoning trace. "
             "Ground historical explanations in the provided references and actual diff. A range reference "
             "is an excerpt: explain its declared range, do not claim it is the complete SQL. "
-            "Distinguish recorded intent from an inferred reason." + profile_rules(self.context),
-            {"instruction": instruction, "latest_instruction": self.context.instruction,
+            "Distinguish recorded intent from an inferred reason. Do not paste a complete SQL statement; "
+            "quote at most one clause under discussion." + profile_rules(self.context),
+            {"instruction": instruction, "verdict": verdict, "evidence_refs": evidence_refs,
+             "latest_instruction": self.context.instruction,
              "current_sql": None if references else self.context.current_sql, "references": references,
              "history_overview": self.context.history_overview, "history_search": self.context.history_search,
              "target": target, "debug_evidence": evidence,
              "confirmed": self.context.confirmed,
-             "conversation": self.context.conversation, "schema": self.context.schema},
-            thinking=False)
+             "conversation": self.context.conversation,
+             "table_index": schema_index_of(self.context.schema),
+             "schema_read": self.schema_read_payload()},
+            thinking=False, purpose="reply")
         if not answer:
             raise CoderError("The model returned no valid answer; adjust the question or retry", code="REPLY_EMPTY")
         await self.emit("message.end", {"message_id": message_id})
+        self.context.reply_verdict = verdict
+        draft = self._absorb_reply_sql(answer, message_id)
+        if draft:
+            # Tell the planner the SQL is already a draft, so its next step is one commit rather
+            # than writing the same SQL again (and drifting from what the user just read).
+            return {"status": "success", "answered": True, "draft": draft,
+                    "note": f'The answer carried a complete SQL block; it is saved as {draft} and has '
+                            f'not been committed yet. Call commit_sql_revision(reference_id="{draft}") '
+                            f'to deliver it, then reply.'}
         return {"status": "success", "answered": True}
 
     async def read_revision(self, kind, version):
@@ -1415,9 +2288,10 @@ class CoderAgentSession:
         if kind == "plan":
             return await self.publish_plan(revision["graph"],
                                            "Restored historical plan; human review is still required", _origin="restore")
-        self.context.outputs["restored"] = {"sql": revision["content"], "complete": True,
+        self.context.outputs["restored"] = self._stamp_draft({
+            "sql": revision["content"], "complete": True,
             "provenance": {"origin": "restore", "editing_base_ref": f"sql_v{resolved}",
-                           "source_refs": [f"sql_v{resolved}"]}}
+                           "source_refs": [f"sql_v{resolved}"]}})
         return await self.commit_sql_revision("restored")
 
     def _restore_version(self, kind, version, target):

@@ -37,6 +37,7 @@ class CoderHook(BaseExecutionHook):
                 "plan_version": ctx.plan_version, "plan_hash": ctx.plan_hash,
                 "resume_phase": ctx.phase, "goal": ctx.goal,
                 "coding_profile": ctx.coding_profile, "request_intent": ctx.request_intent,
+                "turn_deliverable": ctx.turn_deliverable,
                 "output_lang": i18n.normalize_lang(getattr(ctx, "output_lang", None) or "english"),
                 "target": {key: value for key, value in ctx.target.items() if key != "sql"},
                 "debug_evidence": ctx.debug_evidence}

@@ -14,6 +14,10 @@ class AgentPolicy:
     def before_tool(self, tool_name, args):
         return None
 
+    async def before_finish(self, step, history):
+        """Optionally reject a no-action finish with an observation for the next decision."""
+        return None
+
     def suppress_result(self, tool_name):
         return False
 
