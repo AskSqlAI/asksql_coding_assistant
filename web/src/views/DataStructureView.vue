@@ -57,7 +57,7 @@
           <div v-else-if="rowsError" class="empty">{{ rowsError }}</div>
           <div v-else-if="!rows.length" class="empty">{{ t('ds_rows_empty') }}</div>
           <div v-else class="table-wrap">
-            <table class="rows">
+            <table class="data-rows">
               <thead>
                 <tr><th v-for="column in rowColumns" :key="column">{{ column }}</th></tr>
               </thead>
@@ -94,6 +94,8 @@ const rows = ref([])
 const rowColumns = ref([])
 const rowsLoading = ref(false)
 const rowsError = ref('')
+// 看过的表不再请求：预览是同一份语义文件下的静态切片，来回切不该反复连库。
+const rowsCache = new Map()
 
 const display = (value) => {
   if (value === null || value === undefined) return '—'
@@ -106,6 +108,13 @@ const loadRows = async () => {
   rowColumns.value = []
   rowsError.value = ''
   if (!selected.value) return
+  const key = `${sourceId.value}::${selected.value.name}`
+  if (rowsCache.has(key)) {
+    const cached = rowsCache.get(key)
+    rowColumns.value = cached.columns || []
+    rows.value = cached.rows || []
+    return
+  }
   rowsLoading.value = true
   try {
     const result = await request.get(
@@ -113,6 +122,7 @@ const loadRows = async () => {
       + `?table=${encodeURIComponent(selected.value.name)}&limit=10`)
     rowColumns.value = result.columns || []
     rows.value = result.rows || []
+    rowsCache.set(key, { columns: rowColumns.value, rows: rows.value })
   } catch (error) {
     rowsError.value = error.message
   } finally { rowsLoading.value = false }
@@ -155,6 +165,7 @@ const loadStructure = async () => {
 const regenerate = async () => {
   if (!sourceId.value) return
   scanning.value = true
+  rowsCache.clear()
   try {
     await streamRequest(`/sql_coder/semantic/${encodeURIComponent(sourceId.value)}/scan`, {}, (event) => {
       if (event.type === 'scan.error') message.error(event.message || event.error_code)
@@ -206,10 +217,10 @@ onMounted(async () => {
 .data-title { font-size: 12.5px; font-weight: 500; color: #333; }
 .data-count { font-size: 11px; color: #666; background: #f7f8fb; border-radius: 9px; padding: 1px 7px; }
 .table-wrap { overflow-x: auto; padding-bottom: 4px; }
-.rows { border-collapse: collapse; font-size: 11.5px; white-space: nowrap; }
-.rows th { text-align: left; font-weight: 400; color: #666; font-size: 10.5px; padding: 5px 8px;
+.data-rows { width: 100%; border-collapse: collapse; font-size: 11.5px; white-space: nowrap; }
+.data-rows th { text-align: left; font-weight: 400; color: #666; font-size: 10.5px; padding: 5px 8px;
   border-bottom: 1px solid #eceef3; background: #fafbfd; position: sticky; top: 0; }
-.rows td { padding: 6px 8px; border-bottom: 1px solid #f2f4f8; color: #374151; max-width: 260px;
+.data-rows td { padding: 6px 8px; border-bottom: 1px solid #f2f4f8; color: #374151; max-width: 260px;
   overflow: hidden; text-overflow: ellipsis; }
 .empty { padding: 40px 0; text-align: center; color: #a2aab8; font-size: 12.5px; }
 </style>
