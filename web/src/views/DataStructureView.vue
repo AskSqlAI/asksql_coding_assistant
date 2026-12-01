@@ -7,8 +7,8 @@
         :placeholder="t('ds_pick_file')" @update:value="loadStructure" />
     </header>
 
-    <div class="body">
-      <section class="panel list-panel">
+    <div ref="bodyRef" class="body">
+      <section class="panel list-panel" :style="{ width: listWidth + 'px' }">
         <div class="panel-head">
           <span class="panel-title">{{ t('ds_tables') }}</span>
           <span class="count">{{ tables.length }}</span>
@@ -27,6 +27,9 @@
           <div v-else-if="!filtered.length" class="empty">{{ t('ds_no_table') }}</div>
         </div>
       </section>
+
+      <div class="splitter splitter-v" :class="{ on: dragging === 'x' }"
+        @mousedown="startResize('x', $event)"></div>
 
       <section class="panel detail">
         <template v-if="selected">
@@ -50,7 +53,10 @@
             </table>
           </div>
 
-          <div class="data-block">
+          <div class="splitter splitter-h" :class="{ on: dragging === 'y' }"
+            @mousedown="startResize('y', $event)"></div>
+
+          <div class="data-block" :style="dataStyle">
             <div class="data-head">
               <span class="data-title">{{ t('ds_data_preview') }}</span>
               <span class="data-count">{{ rows.length }}</span>
@@ -81,7 +87,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NInput, NSelect, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api.js'
@@ -94,12 +100,78 @@ const tables = ref([])
 const keyword = ref('')
 const selectedName = ref('')
 const loading = ref(false)
+const bodyRef = ref(null)
+// Panels hold the size the user dragged them to; nothing here is decided by a fixed proportion.
+const listWidth = ref(Number(localStorage.getItem('coder_structure_list_width')) || 320)
+const dataHeight = ref(Number(localStorage.getItem('coder_structure_data_height')) || 0)
+const dragging = ref('')
+const dataStyle = computed(() => (dataHeight.value > 0
+  ? { height: `${dataHeight.value}px`, maxHeight: 'none' }
+  : {}))
+let drag = null
 const rows = ref([])
 const rowColumns = ref([])
 const rowsLoading = ref(false)
 const rowsError = ref('')
 // 看过的表不再请求：预览是同一份语义文件下的静态切片，来回切不该反复连库。
 const rowsCache = new Map()
+
+const clampSizes = () => {
+  const body = bodyRef.value
+  if (!body) return
+  const limit = Math.max(220, Math.round(body.clientWidth * 0.45))
+  if (listWidth.value > body.clientWidth - 380) listWidth.value = limit
+  const detail = body.querySelector('.detail')
+  if (dataHeight.value && detail && dataHeight.value > detail.clientHeight - 200) {
+    // The window got shorter; keep enough room for the column list instead of pinning the
+    // preview over it.
+    dataHeight.value = 0
+  }
+}
+
+const startResize = (axis, event) => {
+  event.preventDefault()
+  const handle = event.currentTarget
+  const target = axis === 'x' ? handle.previousElementSibling : handle.nextElementSibling
+  const container = axis === 'x' ? bodyRef.value : target.parentElement
+  drag = {
+    axis,
+    start: axis === 'x' ? event.clientX : event.clientY,
+    // The reference is the number the style actually carries: offsetWidth would include the
+    // panel padding and the first drag would jump by that much.
+    base: axis === 'x' ? listWidth.value : (dataHeight.value || target.offsetHeight),
+    min: axis === 'x' ? 220 : 110,
+    max: axis === 'x' ? container.clientWidth - 380 : container.clientHeight - 220,
+  }
+  dragging.value = axis
+  document.body.style.cursor = axis === 'x' ? 'col-resize' : 'row-resize'
+  document.body.style.userSelect = 'none'
+  window.addEventListener('mousemove', onResize)
+  window.addEventListener('mouseup', stopResize)
+}
+
+const onResize = (event) => {
+  if (!drag) return
+  const delta = (drag.axis === 'x' ? event.clientX : event.clientY) - drag.start
+  // The horizontal handle sits above the preview: dragging down must shrink it.
+  const wanted = drag.axis === 'x' ? drag.base + delta : drag.base - delta
+  const value = Math.round(Math.min(drag.max, Math.max(drag.min, wanted)))
+  if (drag.axis === 'x') listWidth.value = value
+  else dataHeight.value = value
+}
+
+const stopResize = () => {
+  if (!drag) return
+  const axis = drag.axis
+  drag = null
+  dragging.value = ''
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+  window.removeEventListener('mousemove', onResize)
+  window.removeEventListener('mouseup', stopResize)
+  localStorage.setItem(axis === 'x' ? 'coder_structure_list_width' : 'coder_structure_data_height',
+    String(axis === 'x' ? listWidth.value : dataHeight.value))
+}
 
 const display = (value) => {
   if (value === null || value === undefined) return '—'
@@ -170,8 +242,15 @@ const loadStructure = async () => {
 }
 
 onMounted(async () => {
+  clampSizes()
+  window.addEventListener('resize', clampSizes)
   try { await loadFiles() } catch (error) { message.error(error.message) }
   await loadStructure()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', clampSizes)
+  stopResize()
 })
 </script>
 
@@ -184,7 +263,20 @@ onMounted(async () => {
 .title { margin: 0; font-size: 17px; font-weight: 500; color: #333; }
 .spacer { flex: 1; }
 .picker { width: 280px; }
-.body { flex: 1; min-height: 0; display: grid; grid-template-columns: 320px 1fr; gap: 12px; }
+.body { flex: 1; min-height: 0; display: flex; }
+.list-panel { flex: 0 0 auto; }
+/* A thin line inside a wider hit area: the border reads as 1px, but grabbing it does not need
+   pixel precision. */
+.splitter { flex: 0 0 auto; position: relative; }
+.splitter::after {
+  content: ''; position: absolute; background: #d9dfeb; transition: background .15s;
+}
+.splitter:hover::after { background: #c9d1e2; }
+.splitter.on::after { background: #4362e8; }
+.splitter-v { width: 9px; cursor: col-resize; }
+.splitter-v::after { top: 4px; bottom: 4px; left: 4px; width: 1px; }
+.splitter-h { height: 9px; cursor: row-resize; }
+.splitter-h::after { left: 0; right: 0; top: 4px; height: 1px; }
 .panel { background: #fff; border-radius: 12px; padding: 12px 14px; min-height: 0; display: flex; flex-direction: column; }
 .panel-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
 .panel-title { font-size: 12.5px; font-weight: 500; color: #333; }
