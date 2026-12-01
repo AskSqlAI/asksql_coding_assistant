@@ -48,6 +48,26 @@
               </tr>
             </tbody>
           </table>
+
+          <div class="data-head">
+            <span class="data-title">{{ t('ds_data_preview') }}</span>
+            <span class="data-count">{{ rows.length }}</span>
+          </div>
+          <div v-if="rowsLoading" class="empty">{{ t('ds_rows_loading') }}</div>
+          <div v-else-if="rowsError" class="empty">{{ rowsError }}</div>
+          <div v-else-if="!rows.length" class="empty">{{ t('ds_rows_empty') }}</div>
+          <div v-else class="table-wrap">
+            <table class="rows">
+              <thead>
+                <tr><th v-for="column in rowColumns" :key="column">{{ column }}</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, index) in rows" :key="index">
+                  <td v-for="column in rowColumns" :key="column">{{ display(row[column]) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </template>
         <div v-else class="empty">{{ t('ds_no_table_selected') }}</div>
       </section>
@@ -56,7 +76,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NInput, NSelect, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request, streamRequest } from '@/api.js'
@@ -70,6 +90,35 @@ const keyword = ref('')
 const selectedName = ref('')
 const loading = ref(false)
 const scanning = ref(false)
+const rows = ref([])
+const rowColumns = ref([])
+const rowsLoading = ref(false)
+const rowsError = ref('')
+
+const display = (value) => {
+  if (value === null || value === undefined) return '—'
+  const text = String(value)
+  return text.length > 80 ? text.slice(0, 80) + '…' : text
+}
+
+const loadRows = async () => {
+  rows.value = []
+  rowColumns.value = []
+  rowsError.value = ''
+  if (!selected.value) return
+  rowsLoading.value = true
+  try {
+    const result = await request.get(
+      `/sql_coder/semantic/${encodeURIComponent(sourceId.value)}/rows`
+      + `?table=${encodeURIComponent(selected.value.name)}&limit=10`)
+    rowColumns.value = result.columns || []
+    rows.value = result.rows || []
+  } catch (error) {
+    rowsError.value = error.message
+  } finally { rowsLoading.value = false }
+}
+
+watch(selectedName, loadRows)
 
 const fileOptions = computed(() => files.value.map((item) => ({
   label: `${item.source_id} · ${item.tables} ${t('unit_tables')}`, value: item.source_id
@@ -153,5 +202,14 @@ onMounted(async () => {
 .cols th { text-align: left; font-weight: 400; color: #666; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid #eceef3; }
 .cols td { padding: 8px; border-bottom: 1px solid #eceef3; color: #374151; }
 .cols td.col-type { color: #666; font-size: 11.5px; }
+.data-head { display: flex; align-items: center; gap: 8px; padding: 18px 0 8px; }
+.data-title { font-size: 12.5px; font-weight: 500; color: #333; }
+.data-count { font-size: 11px; color: #666; background: #f7f8fb; border-radius: 9px; padding: 1px 7px; }
+.table-wrap { overflow-x: auto; padding-bottom: 4px; }
+.rows { border-collapse: collapse; font-size: 11.5px; white-space: nowrap; }
+.rows th { text-align: left; font-weight: 400; color: #666; font-size: 10.5px; padding: 5px 8px;
+  border-bottom: 1px solid #eceef3; background: #fafbfd; position: sticky; top: 0; }
+.rows td { padding: 6px 8px; border-bottom: 1px solid #f2f4f8; color: #374151; max-width: 260px;
+  overflow: hidden; text-overflow: ellipsis; }
 .empty { padding: 40px 0; text-align: center; color: #a2aab8; font-size: 12.5px; }
 </style>

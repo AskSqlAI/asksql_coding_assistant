@@ -258,6 +258,35 @@ class Bridge:
         return {"source_id": source_id, "file": self._rel(path),
                 "generated_at": generated.get("at") or "", "tables": tables}
 
+    def semantic_rows(self, source_id, table, limit=10):
+        """First rows of one table, for the structure page.
+
+        The table name is resolved against the semantic file first: the SQL text is built by
+        quoting an identifier we already trust, never by pasting what the browser sent.
+        """
+        from sql_coder.database import DatabaseAdapter
+
+        _, model = self._semantic_model(source_id)
+        wanted = str(table or "").strip()
+        full = None
+        for key, entry in (model.get("tables") or {}).items():
+            name = str(entry.get("name") or key)
+            if name == wanted or name.split(".")[-1] == wanted:
+                full = name
+                break
+        if not full:
+            raise settings.SettingsError("表不在语义文件中", code="TABLE_NOT_FOUND", status=404)
+        try:
+            count = max(1, min(int(limit or 10), 50))
+        except (TypeError, ValueError):
+            count = 10
+        adapter = DatabaseAdapter(self.config, database=source_id)
+        quoted = ".".join(adapter.quote_identifier(part) for part in full.split("."))
+        result = adapter.query(f"SELECT * FROM {quoted}", row_limit=count)
+        return {"table": wanted, "full_name": full, "columns": result["columns"],
+                "rows": result["rows"], "returned": result["returned"],
+                "truncated": result["truncated"], "elapsed_ms": result["elapsed_ms"]}
+
     def scan_semantic(self, source_id, body, write):
         from sql_coder.scanner import scan
 
@@ -804,6 +833,10 @@ def make_handler(bridge, dist):
                         return self.send_json(bridge.semantic_raw(rest[0]))
                     if len(rest) == 2 and rest[1] == "structure" and method == "GET":
                         return self.send_json(bridge.semantic_structure(rest[0]))
+                    if len(rest) == 2 and rest[1] == "rows" and method == "GET":
+                        table = (query.get("table") or [""])[0]
+                        limit = (query.get("limit") or ["10"])[0]
+                        return self.send_json(bridge.semantic_rows(rest[0], table, limit))
                     if len(rest) == 2 and rest[1] == "raw" and method == "GET":
                         return self.send_json(bridge.semantic_raw(rest[0]))
                     if len(rest) == 2 and rest[1] == "scan" and method == "POST":

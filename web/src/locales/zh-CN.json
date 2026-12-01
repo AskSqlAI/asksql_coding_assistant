@@ -555,5 +555,9 @@
   "ds_type": "类型",
   "ds_meaning": "含义",
   "ds_columns": "列",
-  "ds_pick_file": "选择语义文件"
+  "ds_pick_file": "选择语义文件",
+  "ds_data_preview": "数据（前 10 条）",
+  "ds_rows_loading": "读取中…",
+  "ds_rows_empty": "没有数据",
+  "ds_rows_error": "读取失败"
 }

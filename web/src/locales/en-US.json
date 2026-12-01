@@ -555,5 +555,9 @@
   "ds_type": "Type",
   "ds_meaning": "Meaning",
   "ds_columns": "columns",
-  "ds_pick_file": "Select semantic file"
+  "ds_pick_file": "Select semantic file",
+  "ds_data_preview": "First 10 rows",
+  "ds_rows_loading": "Loading…",
+  "ds_rows_empty": "No rows",
+  "ds_rows_error": "Load failed"
 }
