@@ -147,7 +147,7 @@ cp examples/runtime.example.yaml coder.yaml
 
 - **放哪：** 放仓库根目录（与 README 同级）即可。文件名随意——`coder.yaml`、`runtime.private.yaml` 都在 `.gitignore` 里，不会被提交；命令里用 `--config` 指过去。本文统一用 `coder.yaml`，照抄命令即可。
 - **只有一份模板：** `examples/runtime.example.yaml` 装下了全部配置——主流程用 MySQL + DeepSeek，换 PostgreSQL / SQLite / 多库见第 1 节的 1.1\~1.3，换模型厂商（9 家 + 自建网关）见第 2 节的 2.1\~2.10。这些备用段落默认是注释状态，用哪段就把主流程里对应的段删掉再取消注释。
-- **要改的只有 9 处：** 模板里用 `[REQUIRED]` 标出（库的标识 `source_id`、地址、端口、库名、账号、密码，模型的 `base_url`、`model`、`api_key`）。填完即可运行，不需要设置任何环境变量。
+- **要改的只有 8 处：** 模板里用 `[REQUIRED]` 标出（库的标识 `source_id`、地址、端口、库名、账号、密码，以及模型的 `model`、`api_key`）。模型的 `provider` 一填，地址就跟着定了，`base_url` 只有自建网关才需要。
 - **密码与密钥是明文：** 直接写在 `coder.yaml` 里，该文件已在 `.gitignore` 中，不会被提交。若你更习惯环境变量，可把 `password:`/`api_key:` 换成 `password_env:`/`api_key_env:` 再导出变量。
 - **路径规则：** 配置文件里的相对路径（如 `runtime.workspace`）按**配置文件所在目录**解析；命令行参数（`--output`、`--semantic`、`--input`）按**你执行命令时所在目录**解析。模板写的是 `./content`，复制到根目录后正好是 `<仓库根>/content`。
 - **`--request` 的 JSON 走另一套规则：** 其中的 `semantic_file`、`sql_file` 相对 `runtime.workspace` 解析，不是当前目录。
@@ -182,7 +182,7 @@ SQLite 不用 host/port/username，改填 `path: ./demo.sqlite`（相对配置�
 | 字段                | 含义        | 怎么填                                                                                                                                          |
 | ----------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `provider`        | 厂商标识（可选）  | 决定厂商私有参数怎么传。`deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`；不填则按地址和模型名自动判断         |
-| `base_url`        | 模型服务地址    | 照抄[模型接入](#模型接入url协议与填写范本)表格里那一列。**不要带 `/chat/completions`**，程序会自己拼；`/v1` 该有的地方（OpenAI、Kimi、Qwen、MiniMax、混元、小米）一个字都不能少，DeepSeek 的 `/v1` 可带可不带 |
+| `base_url`        | 模型服务地址（可选） | **可以不填。** 选已知 `provider` 时地址由预设给出；只有 `generic`（自建网关、vLLM、Ollama、one-api）才必须自己写。写的时候**不要带 `/chat/completions`**，程序会自己拼 |
 | `model`           | 模型名       | 必须与账号下可用的模型完全一致，区分大小写                                                                                                                        |
 | `api_key`         | 密钥        | 直接填 `sk-` 开头的密钥。也支持改用 `api_key_env: 变量名`（二选一）                                                                                                |
 | `timeout_seconds` | 单次调用时长上限  | 默认 120；默认带思考的模型（MiniMax、GLM、混元）建议 180\~300                                                                                                   |
@@ -192,7 +192,20 @@ SQLite 不用 host/port/username，改填 `path: ./demo.sqlite`（相对配置�
 
 本程序**不会主动开启厂商的深度思考**：`provider` 只影响两件事——DeepSeek 会被显式要求关闭思考，OpenAI 推理模型会改用 `developer` 角色；其余厂商按其默认行为执行，所以「同一个模型有时很慢」通常是它在默认思考。配置里没有开思考的开关。
 
-`base_url` 是最容易填错的一处，9 家厂商的现成范本集中在[模型接入](#模型接入url协议与填写范本)，填之前请对一眼。
+`base_url` 是最容易填错的一处，9 家厂商的现成范本集中在[模型接入](#模型接入url协议与填写范本)；选 `provider` 的话这一行不用写，也就不存在填错。
+
+**模型段也可以全部走环境变量。** 配置文件仍然负责数据库和工作区，下面四个变量覆盖 `llm` 段，共享的配置文件里就不必带密钥：
+
+```bash
+export CODER_LLM_PROVIDER=deepseek      # 厂商，地址自动生效
+export CODER_LLM_MODEL=deepseek-v4-flash
+export CODER_LLM_API_KEY=sk-...
+# export CODER_LLM_BASE_URL=...         # 仅自建网关需要
+```
+
+指定了已知 `provider` 但又没给 `CODER_LLM_BASE_URL` 时，文件里遗留的旧地址会被丢弃——否则换了厂商地址还是上一家的，排查起来很隐蔽。
+
+页面上的设置卡是同一套：选供应商、挑或直接输入模型、贴密钥；地址只在「自定义（OpenAI 兼容）」时出现。
 
 **runtime / memory 段（必填，第一次可原样保留）**
 
@@ -324,7 +337,7 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 | `Provide --config or CODER_CONFIG`                             | 命令没带 `--config`                                                                                                       | 补上 `--config coder.yaml`，或设环境变量 `CODER_CONFIG`                                       |
 | `KeyError: 'CODER_LLM_API_KEY'` / `'CODER_DB_PASSWORD'`        | 只有改用 `*_env` 写法时才会出现：环境变量没设、名字拼错，或换了新终端                                                                               | 对照 yaml 里的 `*_env` 值重新设置，`echo` 验证；或改回直接写 `password:` / `api_key:`                   |
 | `Access denied` / HTTP 401，且凭据看着没填                             | 还在用模板里的占位值（`change-me`、`sk-replace-with-your-key`）                                                                    | 填真实密码与 Key                                                                           |
-| `Missing llm configuration fields`                             | llm 段缺 `base_url` / `model`                                                                              | 补全这两个必填项                                                                             |
+| `Missing llm configuration fields`                             | llm 段缺 `model`，或 `provider: generic` 却没写 `base_url`                                                     | 补上 `model`；自建网关再补 `base_url`                                                          |
 | `Unsupported llm.provider`                                     | `provider` 不在支持列表                                                                                                     | 按报错里给出的 `supported` 列表改，或直接删掉该行                                                      |
 | `runtime config version must be 1`                             | 文件头 `version` 不是 1                                                                                                    | 改成 `version: 1`                                                                      |
 | HTTP 404，或 `model not found`                                   | `base_url` 多写了 `/chat/completions`、路径前缀不对（漏了 `compatible-mode`、填了 `/api/v1` 而非 `/api/paas/v4`），或 `model` 名不在账号下/拼写不一致 | 按[模型接入](#模型接入url协议与填写范本)的表格逐字核对地址与模型名                                                |
@@ -350,17 +363,17 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 
 `llm` 段只有一件事要理解：**填哪一家的地址、填到哪一级**。下面把这两件事拆开说清。
 
-本程序只实现 OpenAI Chat Completions 一种接口（`POST /chat/completions`），`llm` 段不再提供协议字段：请求地址由下面的 `base_url` 决定，厂商差异由 `provider` 表达。
+本程序只实现 OpenAI Chat Completions 一种接口（`POST /chat/completions`），`llm` 段不再提供协议字段：请求地址由 `provider` 的预设给出（`generic` 时才看 `base_url`），厂商差异同样由 `provider` 表达。
 
 ### provider：说的是厂商，决定厂商私有参数怎么传
 
-`provider` 可选。它不影响请求地址，只决定遇到厂商私有参数时怎么处理：DeepSeek 会被显式要求关闭思考（`extra_body.thinking`），OpenAI 推理模型会改用 `developer` 角色、并在开启思考时携带 `reasoning_effort`，其余厂商按普通 Chat Completions 处理。
+`provider` 建议填写。它做两件事：**决定请求地址**（每个厂商的预设地址见下表，选它就不用抄 URL），以及决定厂商私有参数怎么处理——DeepSeek 会被显式要求关闭思考（`extra_body.thinking`），OpenAI 推理模型会改用 `developer` 角色、并在开启思考时携带 `reasoning_effort`，其余厂商按普通 Chat Completions 处理。
 
-不填时按地址与模型名自动判断（地址或模型名含 `deepseek` 视为 DeepSeek，`gpt-5`/`o1`/`o3`/`o4` 视为 OpenAI，其余按通用处理）。**用第三方网关时请显式写 `provider: generic`**：网关地址里常带 `deepseek` 字样，自动判断会给一个本来不吃该参数的端点多发一个字段。
+不填 `provider` 就必须自己写 `base_url`，此时程序按地址与模型名自动判断厂商（地址或模型名含 `deepseek` 视为 DeepSeek，`gpt-5`/`o1`/`o3`/`o4` 视为 OpenAI，其余按通用处理）。**用第三方网关时请显式写 `provider: generic`**：网关地址里常带 `deepseek` 字样，自动判断会给一个本来不吃该参数的端点多发一个字段。
 
-### base\_url：照抄表里那一列，不要再往后加路径
+### base\_url：只有自建网关才需要填
 
-程序用 OpenAI SDK 发请求，会在 `base_url` 末尾自动拼 `/chat/completions`。因此：
+选已知 `provider` 时这一行可以不写，地址来自下面的预设表；要自己写（`generic`）时，规则如下。程序用 OpenAI SDK 发请求，会在 `base_url` 末尾自动拼 `/chat/completions`。因此：
 
 - 表里给到哪一级就填到哪一级。`/v1`、`/v3`、`/compatible-mode/v1` 这些**该有就得有**——SDK 不会替你补，也不会替你删；
 - 但 `/chat/completions` 一定不要自己加，否则会拼成两遍。
@@ -387,7 +400,7 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 
 下表按 2026-11 官方模型列表整理。模型名会随厂商迭代变化，**以控制台/官方模型列表为准**；`base_url` 的形态是稳定的。
 
-| 厂商          | provider   | base\_url（填到这里）                                                                         | model 示例                                        |
+| 厂商          | provider   | base\_url（选 provider 时自动生效）                                                                         | model 示例                                        |
 | ----------- | ---------- | --------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | OpenAI      | `openai`   | `https://api.openai.com/v1`                                                             | `gpt-5.2`、`gpt-5.2-chat-latest`                 |
 | DeepSeek    | `deepseek` | `https://api.deepseek.com`                                                              | `deepseek-v4-flash`、`deepseek-v4-pro`           |

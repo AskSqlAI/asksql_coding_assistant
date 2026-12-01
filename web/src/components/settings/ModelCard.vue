@@ -59,7 +59,12 @@ const providerOptions = computed(() => presets.value.map((item) => ({ label: ite
 // A preset carries the models it serves; the select still accepts a typed name for new releases.
 const modelOptions = computed(() => {
   const preset = presets.value.find((item) => item.id === form.provider)
-  return (preset?.models || []).map((name) => ({ label: name, value: name }))
+  const options = (preset?.models || []).map((name) => ({ label: name, value: name }))
+  // A configured model can be newer than the preset list; keep it selectable instead of blank.
+  if (form.model && !options.some((item) => item.value === form.model)) {
+    options.unshift({ label: form.model, value: form.model })
+  }
+  return options
 })
 
 const fill = (value) => {

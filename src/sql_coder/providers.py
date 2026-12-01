@@ -12,48 +12,48 @@ gateway, vLLM, Ollama, one-api — where the base URL is the only thing that ide
 PROVIDER_PRESETS = {
     "deepseek": {
         "label": "DeepSeek",
-        "base_url": "https://api.deepseek.com/v1",
-        "models": ["deepseek-chat", "deepseek-reasoner"],
+        "base_url": "https://api.deepseek.com",
+        "models": ["deepseek-v4-flash", "deepseek-v4-pro"],
     },
     "openai": {
         "label": "OpenAI",
         "base_url": "https://api.openai.com/v1",
-        "models": ["gpt-4o", "gpt-4o-mini", "o3-mini"],
+        "models": ["gpt-5.2", "gpt-5.2-chat-latest"],
     },
     "qwen": {
         "label": "通义千问",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "models": ["qwen-max", "qwen-plus", "qwen-turbo"],
+        "models": ["qwen3.8-max", "qwen3.8-flash"],
     },
     "kimi": {
         "label": "Kimi",
         "base_url": "https://api.moonshot.cn/v1",
-        "models": ["kimi-k2-0905-preview", "moonshot-v1-8k"],
+        "models": ["kimi-k2.6", "kimi-k2.5"],
     },
     "glm": {
         "label": "智谱 GLM",
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
-        "models": ["glm-4-plus", "glm-4-air"],
+        "models": ["glm-5", "glm-5.3"],
     },
     "doubao": {
         "label": "豆包",
         "base_url": "https://ark.cn-beijing.volces.com/api/v3",
-        "models": ["doubao-pro-32k"],
+        "models": ["doubao-seed-2-1-pro-260915"],
     },
     "minimax": {
         "label": "MiniMax",
-        "base_url": "https://api.minimax.chat/v1",
-        "models": ["abab6.5s-chat"],
+        "base_url": "https://api.minimaxi.com/v1",
+        "models": ["MiniMax-M2.7", "MiniMax-M3"],
     },
     "hunyuan": {
         "label": "腾讯混元",
         "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
-        "models": ["hunyuan-turbo"],
+        "models": ["hy4", "hy4-flash"],
     },
     "xiaomi": {
         "label": "小米 MiMo",
-        "base_url": "https://api.xiaomi.com/v1",
-        "models": ["mimo"],
+        "base_url": "https://api.xiaomimimo.com/v1",
+        "models": ["mimo-v2.6-pro", "mimo-v2.6-flash"],
     },
     "generic": {
         "label": "自定义（OpenAI 兼容）",
