@@ -1,7 +1,7 @@
 <template>
   <div class="coder-list-page">
     <header class="page-header">
-      <div class="page-title">SQL Coder</div>
+      <div class="page-title">{{ t('home_title') }}</div>
       <div class="header-actions">
         <NInput v-model:value="keyword" clearable :placeholder="t('sql_coder_list_keyword')" class="search" />
         <LanguageSwitcher />

@@ -1,0 +1,278 @@
+"""Connection and model settings for the local bridge.
+
+Everything here edits the one runtime YAML the bridge was started with: `databases:` grows from
+one entry to many, and `llm:` stays a single section. Secrets never leave this module in clear:
+the browser only ever sees `has_password` / `has_key` plus the last four characters.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import yaml
+from sqlalchemy import text
+
+DIALECTS = ("mysql", "postgresql", "sqlite", "mssql")
+DRIVERS = {"mysql": "pymysql", "postgresql": "psycopg2", "sqlite": "sqlite3", "mssql": "pyodbc"}
+VERSION_SQL = {
+    "mysql": "SELECT VERSION()",
+    "postgresql": "SELECT version()",
+    "sqlite": "SELECT sqlite_version()",
+    "mssql": "SELECT @@VERSION",
+}
+CONNECTION_FIELDS = ("source_id", "dialect", "driver", "host", "port", "database",
+                     "username", "path", "charset", "connect_timeout_seconds")
+
+
+class SettingsError(Exception):
+    def __init__(self, message, code="SETTINGS_INVALID", status=400):
+        super().__init__(message)
+        self.code, self.status = code, status
+
+
+# ── document ────────────────────────────────────────────────────────────────
+
+def read_document(path):
+    document = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    if not isinstance(document, dict) or document.get("version") != 1:
+        raise SettingsError("配置文件格式不正确", code="CONFIG_INVALID")
+    return document
+
+
+def write_document(path, document):
+    """Replace the file atomically, keep one backup, and keep the secrets unreadable to others."""
+    path = Path(path)
+    text_dump = yaml.safe_dump(document, allow_unicode=True, sort_keys=False)
+    handle, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text_dump)
+        os.chmod(temporary, 0o600)
+        if path.exists():
+            shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+        os.replace(temporary, path)
+    except OSError as error:
+        raise SettingsError(f"配置文件写入失败：{error}", code="CONFIG_WRITE_FAILED", status=403)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def upgrade_databases(document):
+    """`database:` is a one-entry shorthand; multi-connection editing needs the map form."""
+    if "databases" not in document:
+        single = document.get("database")
+        if isinstance(single, dict) and single.get("source_id"):
+            document["databases"] = {single["source_id"]: single}
+            document.pop("database", None)
+    return document
+
+
+# ── connections ─────────────────────────────────────────────────────────────
+
+def connection_entries(document):
+    if "databases" in document:
+        entries = document.get("databases") or {}
+        return {name: {**spec, "source_id": spec.get("source_id", name)} for name, spec in entries.items()
+                if isinstance(spec, dict)}
+    single = document.get("database")
+    return {single["source_id"]: single} if isinstance(single, dict) and single.get("source_id") else {}
+
+
+def connection_view(entry, semantic=None):
+    """What the browser may see: credentials reduced to a flag, never a value."""
+    view = {
+        "source_id": entry.get("source_id"),
+        "dialect": entry.get("dialect"),
+        "driver": entry.get("driver"),
+        "host": entry.get("host"),
+        "port": entry.get("port"),
+        "database": entry.get("database"),
+        "path": entry.get("path"),
+        "username": entry.get("username"),
+        "has_password": bool(entry.get("password") or entry.get("password_env") or entry.get("password_file")),
+        "disabled": bool(entry.get("disabled")),
+    }
+    if semantic is not None:
+        view["semantic"] = semantic
+    return view
+
+
+def normalize_connection(payload, existing=None):
+    dialect = str(payload.get("dialect") or (existing or {}).get("dialect") or "mysql").strip().lower()
+    if dialect not in DIALECTS:
+        raise SettingsError("不支持这种数据库类型", code="INVALID_DIALECT")
+    entry = dict(existing or {})
+    for field in CONNECTION_FIELDS:
+        if field in payload and payload[field] is not None:
+            entry[field] = payload[field]
+    entry["dialect"] = dialect
+    entry["driver"] = str(payload.get("driver") or (existing or {}).get("driver") or DRIVERS[dialect])
+    if entry.get("port") in ("", None):
+        entry.pop("port", None)
+    elif not isinstance(entry["port"], int):
+        try:
+            entry["port"] = int(entry["port"])
+        except (TypeError, ValueError):
+            raise SettingsError("端口必须是数字", code="INVALID_PORT")
+    # `null` means "keep the stored one"; an empty string clears it on purpose.
+    if "password" in payload:
+        password = payload["password"]
+        if password is None:
+            pass
+        elif password == "":
+            entry.pop("password", None)
+        else:
+            entry["password"] = password
+    if dialect == "sqlite":
+        if not entry.get("path"):
+            raise SettingsError("SQLite 需要文件路径", code="PATH_REQUIRED")
+        for field in ("host", "port", "username", "database", "charset"):
+            entry.pop(field, None)
+    return entry
+
+
+def upsert_connection(document, payload, source_id=None):
+    upgrade_databases(document)
+    databases = document.setdefault("databases", {})
+    creating = source_id is None
+    key = str(source_id or payload.get("source_id") or "").strip()
+    if not key:
+        raise SettingsError("连接名称不能为空", code="SOURCE_ID_REQUIRED")
+    if creating and key in databases:
+        raise SettingsError("同名连接已存在", code="DUPLICATE_SOURCE_ID", status=409)
+    entry = normalize_connection(payload, None if creating else databases.get(key, {}))
+    entry["source_id"] = key
+    databases[key] = entry
+    return connection_view(entry), creating
+
+
+def remove_connection(document, source_id):
+    upgrade_databases(document)
+    databases = document.get("databases") or {}
+    if source_id not in databases:
+        raise SettingsError("连接不存在", code="CONNECTION_NOT_FOUND", status=404)
+    entry = databases.pop(source_id)
+    return connection_view(entry)
+
+
+# ── model service ───────────────────────────────────────────────────────────
+
+def llm_view(document):
+    llm = document.get("llm") or {}
+    key = str(llm.get("api_key") or "")
+    return {
+        "base_url": llm.get("base_url"),
+        "model": llm.get("model"),
+        "timeout_seconds": llm.get("timeout_seconds"),
+        "has_key": bool(key or llm.get("api_key_env") or llm.get("api_key_file")),
+        "key_hint": key[-4:] if len(key) >= 8 else "",
+    }
+
+
+def update_llm(document, payload):
+    llm = document.setdefault("llm", {})
+    for field in ("base_url", "model"):
+        if payload.get(field):
+            llm[field] = str(payload[field]).strip()
+    if "api_key" in payload:
+        api_key = payload["api_key"]
+        if api_key is None:
+            pass
+        elif api_key == "":
+            llm.pop("api_key", None)
+        else:
+            llm["api_key"] = api_key
+    return llm_view(document)
+
+
+# ── tests ───────────────────────────────────────────────────────────────────
+
+def test_database(entry, base):
+    """Connect with the same driver the scan uses, but nothing else.
+
+    Reflection is what costs: building an Inspector takes one round trip and enumerating schemas
+    another, which on a remote server is most of the wait. A connection test should answer
+    "do these credentials work", so it connects and reads the version, nothing more.
+    """
+    from sql_coder.config import RuntimeConfig
+
+    started = time.monotonic()
+    config = RuntimeConfig({"version": 1, "database": dict(entry)}, base=Path(base))
+    dialect = entry.get("dialect")
+    connection = None
+    try:
+        if dialect == "mysql":
+            import pymysql
+            connection = pymysql.connect(
+                host=entry["host"], port=entry.get("port", 3306), database=entry["database"],
+                user=entry["username"], password=config.secrets(entry, "password"),
+                charset=entry.get("charset", "utf8mb4"),
+                connect_timeout=entry.get("connect_timeout_seconds", 10))
+            query = "SELECT VERSION()"
+        elif dialect == "postgresql":
+            import psycopg2
+            connection = psycopg2.connect(
+                host=entry["host"], port=entry.get("port", 5432), dbname=entry["database"],
+                user=entry["username"], password=config.secrets(entry, "password"),
+                connect_timeout=entry.get("connect_timeout_seconds", 10))
+            query = "SELECT version()"
+        elif dialect == "sqlite":
+            import sqlite3
+            connection = sqlite3.connect(str(config.path(entry["path"])))
+            query = "SELECT sqlite_version()"
+        else:
+            raise SettingsError("不支持这种数据库类型", code="INVALID_DIALECT")
+        cursor = connection.cursor()
+        cursor.execute(query)
+        version = cursor.fetchone()
+        cursor.close()
+        return {"ok": True, "latency_ms": int((time.monotonic() - started) * 1000),
+                "version": str((version or [""])[0])[:120]}
+    except Exception as error:  # noqa: BLE001 — the reason is the message shown to the user
+        message = str(error)
+        lowered = message.lower()
+        if "access denied" in lowered or "password authentication" in lowered or "authentication failed" in lowered:
+            code = "DB_AUTH_FAILED"
+        elif "unknown database" in lowered or "does not exist" in lowered:
+            code = "DB_NOT_FOUND"
+        else:
+            code = "DB_CONNECT_FAILED"
+        return {"ok": False, "error_code": code, "message": message[:400]}
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:  # noqa: BLE001 — a failed close must not mask the test result
+                pass
+
+
+def test_llm(llm):
+    base_url = str(llm.get("base_url") or "").rstrip("/")
+    model = str(llm.get("model") or "")
+    api_key = str(llm.get("api_key") or "")
+    if not base_url or not model:
+        return {"ok": False, "error_code": "LLM_CONFIG_INCOMPLETE", "message": "缺少接口地址或模型"}
+    started = time.monotonic()
+    body = json.dumps({"model": model, "max_tokens": 1,
+                       "messages": [{"role": "user", "content": "ping"}]}).encode("utf-8")
+    request = urllib.request.Request(base_url + "/chat/completions", data=body, method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": f"Bearer {api_key}"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            response.read()
+        return {"ok": True, "latency_ms": int((time.monotonic() - started) * 1000)}
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:300]
+        code = "LLM_AUTH_FAILED" if error.code in (401, 403) else "LLM_REQUEST_FAILED"
+        return {"ok": False, "error_code": code, "message": f"{error.code} {detail}".strip()}
+    except Exception as error:  # noqa: BLE001 — transport failures are the answer here
+        return {"ok": False, "error_code": "LLM_UNREACHABLE", "message": str(error)[:300]}

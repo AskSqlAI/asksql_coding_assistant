@@ -87,14 +87,16 @@ class DatabaseReader:
             parts.append(column)
         return ".".join(quote(part) for part in parts)
 
-    def read_with_samples(self, table_list=None):
+    def read_with_samples(self, table_list=None, progress=None):
         if not self.catalog:
             discovered = self.read()["table_names"]
         else:
             discovered = list(self.catalog)
         selected = discovered if table_list is None else table_list
         tables, foreign_keys = {}, {}
-        for source in selected:
+        for index, source in enumerate(selected, 1):
+            if progress is not None:
+                progress(index, len(selected))
             if source not in self.catalog:
                 raise ContractError("Table is outside this scan", table=source)
             ref = self.catalog[source]

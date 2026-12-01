@@ -114,6 +114,12 @@ class CoderContext:
     # by permits_autocommit; a "nothing to change" or "cannot proceed" answer must not be followed
     # by an automatic commit of an older draft.
     reply_verdict: str = ""
+    # Decisions that arrived with no `action` object at all. Counted rather than raised: the finish
+    # review already knows how to send "you delivered nothing" back, and a missing key is the same
+    # event as an explicit null. `decision_gap_step` names the step that had the defect so a later
+    # finish cannot inherit its cause.
+    decision_gaps: int = 0
+    decision_gap_step: int = -1
     # Request language: 'english' (default) or 'chinese'. Drives user-facing text and prompts.
     output_lang: str = "english"
     # Deep-thinking switch (bool). Applied to SQL / plan generation only; planner decisions never
@@ -512,9 +518,18 @@ class CoderPolicy(AgentPolicy):
         if answered and (self.context.committed or not uncommitted_deliverables(self.context)):
             step.completion_message_md = ""
             return None
+        # A decision that carried no `action` key is judged here like any other no-action step, but
+        # the rejection has to say what was actually wrong: the next decision is the only chance to
+        # return one, and "you delivered nothing" does not tell the model that its decision object
+        # was malformed.
+        gap = self.context.decision_gap_step == len(history)
         rejected = self.unfinished(
-            "No final answer was delivered; summary and successful reads are progress only",
+            ("The previous decision had no action object at all, so no step could run; return "
+             "summary plus exactly one action {tool,args}" if gap else
+             "No final answer was delivered; summary and successful reads are progress only"),
             self.next_delivery_tool())
+        if gap:
+            rejected["params"]["cause"] = "NO_ACTION_OBJECT"
         return rejected
 
     def next_delivery_tool(self):
@@ -1052,7 +1067,13 @@ class CoderPlanner:
         if isinstance(raw.get("confirmed"), list):
             self.context.confirmed = merge_confirmed([], raw["confirmed"])
         if "action" not in raw:
-            raise CoderError("Agent did not return the next decision", code="AGENT_NO_DECISION")
+            # Not a crash: this step said nothing about what to do with itself. Normalising to an
+            # explicit null hands it to before_finish, which already bounds "you delivered
+            # nothing" corrections and has a coded exit when they run out. Raising here ended the
+            # whole run — 3 of 162 measured questions died on a valid JSON summary with no action.
+            raw = {**raw, "action": None}
+            self.context.decision_gaps += 1
+            self.context.decision_gap_step = len(history)
         action = raw.get("action")
         if action is not None:
             if not isinstance(action, dict) or not isinstance(action.get("args", {}), dict):
@@ -1868,7 +1889,22 @@ class CoderAgentSession:
             # whole contract JSON made it read a data structure instead of a sub-question, so outside
             # SP mode only the sub-question travels; the contract stays local for dependency tracking.
             generator_input = str(question).strip()
-        sql = await self._run_legacy_generator(contract)
+        try:
+            sql = await self._run_legacy_generator(contract)
+        except CoderCancelled:
+            # A cancelled run must never be turned into a draft: the fallback is a retry, not a
+            # rescue (upstream keeps the same rule for its own fallback).
+            raise
+        except CoderError as failure:
+            if not self.fallback_eligible(failure.code, node):
+                raise
+            return await self._generate_query_with_writer(node, question, inputs, outputs,
+                                                          upstream, failure.code)
+        except Exception:  # noqa: BLE001 — any transport/logic failure is a generator failure here
+            if not self.fallback_eligible(GENERATOR_EXCEPTION, node):
+                raise
+            return await self._generate_query_with_writer(node, question, inputs, outputs,
+                                                          upstream, GENERATOR_EXCEPTION)
         # `complete` records only that this draft was not verified as a composed artifact; it is
         # informational. Commit decides from the plan graph and this draft's own dependencies
         # (see uncomposed_draft_dependencies), never from a cross-draft counter.
@@ -1930,7 +1966,29 @@ class CoderAgentSession:
             self.context.fallback_notices.add(node.get("id"))
             await self.message(coder_t(self.context, "coder_msg_draft_fallback", node_id=node.get("id")),
                                temporary=True)
-        return await self._stream_artifact(system, payload)
+        try:
+            sql, message_id = await self._stream_artifact(system, payload)
+        except CoderCancelled:
+            raise
+        except CoderError as failure:
+            # Both causes are the diagnosis: the generator failed first and the writer could not
+            # take over. Reporting only the second hides why the fallback ran at all.
+            raise CoderError("generate_sql failed and the writer fallback could not produce SQL",
+                             code="GENERATE_FALLBACK_FAILED",
+                             params={"primary": cause, "fallback": failure.code,
+                                     "detail": str(failure)[:300]}) from failure
+        # Same bookkeeping as the primary path, so commit-time plan checks need no special case;
+        # only the provenance says a fallback produced it.
+        coverage = self.draft_coverage(node, upstream, query=True)
+        self.context.outputs[node["id"]] = self._stamp_draft({
+            "sql": sql, "contract": {"fallback_from": cause, "subproblem": question}, "complete": False,
+            "query_ids": list(dict.fromkeys([node["id"], *[key for ref in upstream
+                                                           for key in ref.get("query_ids", [])]])),
+            "provenance": {"origin": "generated_fallback", "fallback_from": cause,
+                           "source_refs": self.source_references(upstream)},
+            "message_id": message_id, **coverage})
+        return {"status": "success", "reference_id": node["id"], "sql": sql,
+                "fallback": {"tool": "write_sql", "from": cause}}
 
     async def _stream_artifact(self, system, payload, purpose="sql"):
         """Stream one artifact and return its single SQL.

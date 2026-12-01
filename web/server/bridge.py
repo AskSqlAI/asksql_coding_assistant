@@ -6,12 +6,16 @@ CoderApplication and forwards calls + events, translating the SDK's
 """
 
 import argparse
+import contextlib
+import hashlib
 import json
+import os
 import queue
 import sys
 import tempfile
 import threading
 import traceback
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -21,6 +25,7 @@ REPO_ROOT = WEB_DIR.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 import yaml
+import settings_store as settings
 from sql_coder.config import RuntimeConfig
 from sql_coder.runtime import CoderApplication
 from sql_coder.store import SessionRepository
@@ -30,9 +35,16 @@ STREAM_LOCK = threading.Lock()
 
 
 def load_semantics():
-    """source_id -> semantic file. The file names its own database; nothing is guessed."""
+    """source_id -> semantic file. The file names its own database; nothing is guessed.
+
+    Both the repository root (hand-maintained files) and content/semantic (what the settings page
+    generates) are scanned. Scanning only the root was why every database looked "no semantic
+    file" on the page while the YAML sat in content/semantic.
+    """
     mapping = {}
-    for path in sorted(REPO_ROOT.glob("*.yaml")):
+    paths = [*sorted(REPO_ROOT.glob("*.yaml")),
+             *sorted((REPO_ROOT / "content" / "semantic").glob("*.yaml"))]
+    for path in paths:
         try:
             document = yaml.safe_load(path.read_text(encoding="utf-8"))
         except Exception:
@@ -47,15 +59,23 @@ def load_semantics():
 
 class Bridge:
     def __init__(self, config_path):
-        self.config = RuntimeConfig.load(config_path)
+        self.config_path = Path(config_path).resolve()
+        self.config = RuntimeConfig.load(self.config_path)
         self.app = CoderApplication(self.config)
         self.semantics = load_semantics()
         self.semantic_lock = threading.Lock()
+        # One scan at a time per source: two writers on the same YAML produce a file that is
+        # neither scan's output.
+        self.scan_locks = {}
 
     # ── workspaces ────────────────────────────────────────────────────────────
     def databases(self):
         rows = []
         for name in self.config.databases:
+            # A soft-deleted connection keeps its data for existing workspaces but must not be
+            # offered for new ones.
+            if self.config.database(name).get("disabled"):
+                continue
             binding = self.config.binding(name)
             rows.append({
                 "source_id": name,
@@ -66,6 +86,222 @@ class Bridge:
                 "has_semantic": name in self.semantics,
             })
         return rows
+
+    # ── settings: model service and connections ───────────────────────────────
+    def _rel(self, path):
+        try:
+            return str(Path(path).relative_to(REPO_ROOT))
+        except ValueError:
+            return str(path)
+
+    @contextlib.contextmanager
+    def _config_lock(self):
+        """Hold the run lock while the config is replaced.
+
+        A run reads the config it started with; swapping the application underneath a live run
+        would mix two databases in one conversation. Refusing with 409 is honest — the user can
+        retry in a moment.
+        """
+        if not RUN_LOCK.acquire(blocking=False):
+            raise settings.SettingsError("有正在执行的任务，完成后再保存", code="RUN_IN_PROGRESS", status=409)
+        try:
+            yield
+        finally:
+            RUN_LOCK.release()
+
+    def _reload_locked(self):
+        self.config = RuntimeConfig.load(self.config_path)
+        self.app = CoderApplication(self.config)
+        self.semantics = load_semantics()
+
+    def settings_view(self):
+        document = settings.read_document(self.config_path)
+        return {"llm": settings.llm_view(document), "config": self._rel(self.config_path)}
+
+    def save_settings(self, payload):
+        with self._config_lock():
+            document = settings.read_document(self.config_path)
+            view = settings.update_llm(document, payload.get("llm") or payload or {})
+            settings.write_document(self.config_path, document)
+            self._reload_locked()
+        return {"llm": view}
+
+    def test_llm(self, payload):
+        document = settings.read_document(self.config_path)
+        llm = dict(document.get("llm") or {})
+        body = (payload or {}).get("llm") or payload or {}
+        for field in ("base_url", "model"):
+            if body.get(field):
+                llm[field] = body[field]
+        if body.get("api_key"):
+            llm["api_key"] = body["api_key"]
+        return settings.test_llm(llm)
+
+    def _semantic_summary(self, source_id):
+        path = self.semantics.get(source_id)
+        if not path:
+            return {"exists": False}
+        try:
+            model = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("semantic_model") or {}
+        except Exception:
+            return {"exists": True, "file": self._rel(path), "tables": 0, "generated_at": ""}
+        generated = model.get("generated") or {}
+        return {"exists": True, "file": self._rel(path),
+                "tables": len(model.get("tables") or {}),
+                "generated_at": generated.get("at") or ""}
+
+    def connections(self):
+        document = settings.read_document(self.config_path)
+        # Disabled rows are hidden on purpose: the page has no status column, and a row that looks
+        # identical but can no longer be used would be a trap.
+        return [settings.connection_view(entry, self._semantic_summary(name))
+                for name, entry in settings.connection_entries(document).items()
+                if not entry.get("disabled")]
+
+    def _absolute_path(self, payload):
+        """A relative SQLite path typed in the browser is relative to the repository, and the
+        config file resolves paths against its own directory — storing it unresolved would point
+        at a file that does not exist."""
+        payload = dict(payload or {})
+        if payload.get("path") and not Path(payload["path"]).is_absolute():
+            payload["path"] = str((REPO_ROOT / payload["path"]).resolve())
+        return payload
+
+    def save_connection(self, payload, source_id=None):
+        payload = self._absolute_path(payload)
+        with self._config_lock():
+            document = settings.read_document(self.config_path)
+            view, _ = settings.upsert_connection(document, payload, source_id)
+            settings.write_document(self.config_path, document)
+            self._reload_locked()
+        return {**view, "semantic": self._semantic_summary(view["source_id"])}
+
+    def delete_connection(self, source_id):
+        with self._config_lock():
+            document = settings.read_document(self.config_path)
+            entry = settings.connection_entries(document).get(source_id)
+            if entry is None:
+                raise settings.SettingsError("连接不存在", code="CONNECTION_NOT_FOUND", status=404)
+            used = self.sessions_using(source_id)
+            if used:
+                # Historical workspaces point at this source_id; removing it would make them
+                # unopenable. Disabling keeps them working and hides it from new ones.
+                entry["disabled"] = True
+                document.setdefault("databases", {})[source_id] = entry
+                settings.write_document(self.config_path, document)
+                self._reload_locked()
+                return {"deleted": False, "disabled": True, "used_by": used}
+            settings.remove_connection(document, source_id)
+            settings.write_document(self.config_path, document)
+            self._reload_locked()
+        return {"deleted": True, "disabled": False, "used_by": 0}
+
+    def sessions_using(self, source_id):
+        count = 0
+        for session in self.app.workspace.rows("session"):
+            scope = session.get("scope") or {}
+            if scope.get("source_id") == source_id:
+                count += 1
+        return count
+
+    def test_connection(self, source_id=None, payload=None):
+        document = settings.read_document(self.config_path)
+        if source_id:
+            entry = settings.connection_entries(document).get(source_id)
+            if entry is None:
+                raise settings.SettingsError("连接不存在", code="CONNECTION_NOT_FOUND", status=404)
+        else:
+            entry = settings.normalize_connection(self._absolute_path(payload))
+        return settings.test_database(entry, REPO_ROOT)
+
+    # ── semantic files ───────────────────────────────────────────────────────
+    def semantic_files(self):
+        return [{"source_id": name, **self._semantic_summary(name),
+                 "file": self._rel(path)} for name, path in self.semantics.items()]
+
+    def _semantic_model(self, source_id):
+        path = self.semantics.get(source_id)
+        if not path:
+            raise settings.SettingsError("语义文件不存在", code="SEMANTIC_NOT_FOUND", status=404)
+        document = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        return Path(path), document.get("semantic_model") or {}
+
+    def semantic_raw(self, source_id):
+        path, _ = self._semantic_model(source_id)
+        return {"source_id": source_id, "file": self._rel(path),
+                "content": path.read_text(encoding="utf-8")}
+
+    def semantic_structure(self, source_id):
+        """Read the YAML, never the database.
+
+        This page answers "what does the model see", and the file is exactly that. Connecting to
+        the database would add three failure modes and could show a schema the model never reads.
+        """
+        path, model = self._semantic_model(source_id)
+        tables = []
+        for key, table in (model.get("tables") or {}).items():
+            context = table.get("ai_context") or {}
+            columns = []
+            for field in table.get("fields") or []:
+                field_context = field.get("ai_context") or {}
+                columns.append({
+                    "name": str(field.get("name") or "").split(".")[-1],
+                    "type": field.get("type") or "",
+                    "description": field_context.get("description") or field.get("comment") or "",
+                })
+            tables.append({
+                "name": str(table.get("name") or key).split(".")[-1],
+                "comment": context.get("description") or table.get("comment") or "",
+                "columns": columns,
+            })
+        generated = model.get("generated") or {}
+        return {"source_id": source_id, "file": self._rel(path),
+                "generated_at": generated.get("at") or "", "tables": tables}
+
+    def scan_semantic(self, source_id, body, write):
+        from sql_coder.scanner import scan
+
+        lock = self.scan_locks.setdefault(source_id, threading.Lock())
+        if not lock.acquire(blocking=False):
+            write({"type": "scan.error", "error_code": "SCAN_IN_PROGRESS",
+                   "message": "这个连接正在生成，请稍候"})
+            return
+        try:
+            entry = settings.connection_entries(settings.read_document(self.config_path)).get(source_id)
+            if entry is None:
+                write({"type": "scan.error", "error_code": "CONNECTION_NOT_FOUND", "message": "连接不存在"})
+                return
+            body = body or {}
+            document = scan(self.config, database=source_id,
+                            tables=body.get("tables") or None,
+                            sample_rows=body.get("sample_rows"),
+                            progress=lambda step, done, total: write(
+                                {"type": "scan.step", "step": step, "done": done, "total": total}))
+            model = document.setdefault("semantic_model", {})
+            names = sorted(model.get("tables") or {})
+            stamp = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+            model["generated"] = {
+                "at": stamp,
+                "tables": len(names),
+                "schema_hash": "sha256:" + hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest(),
+                "tool": "scan",
+            }
+            target = REPO_ROOT / "content" / "semantic" / f"{source_id}.yaml"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_suffix(".yaml.tmp")
+            temporary.write_text(yaml.safe_dump(document, allow_unicode=True, sort_keys=False),
+                                 encoding="utf-8")
+            os.replace(temporary, target)
+            self.semantics = load_semantics()
+            write({"type": "scan.done", "source_id": source_id, "file": self._rel(target),
+                   "tables": len(names), "generated_at": stamp,
+                   "bytes": target.stat().st_size})
+        except settings.SettingsError as error:
+            write({"type": "scan.error", "error_code": error.code, "message": str(error)})
+        except Exception as error:  # noqa: BLE001 — the scan failure is the payload
+            write({"type": "scan.error", "error_code": "SCAN_FAILED", "message": str(error)[:400]})
+        finally:
+            lock.release()
 
     def windows(self):
         return sorted(self.app.workspace.rows("window"), key=lambda w: w["created_at"], reverse=True)
@@ -216,7 +452,14 @@ class Bridge:
         if pending:
             return ("awaiting_plan_review" if pending.get("hook_type") == "coder_plan_review"
                     else "awaiting_clarification")
-        return "planning" if session.get("mode") == "plan" else "ordinary"
+        if session.get("mode") == "plan":
+            # The engine records where it actually is. Deriving "planning" from the mode alone
+            # kept finished Plan runs showing Planning on the page forever.
+            declared = (session.get("context") or {}).get("phase")
+            if declared:
+                return declared
+            return "implementing" if (session.get("versions") or {}).get("plan") else "planning"
+        return "ordinary"
 
     def create(self, body):
         name = (body.get("name") or "").strip()
@@ -370,8 +613,12 @@ class Bridge:
             flat["sequence"] = sequence
             write(flat)
         if "error" in result:
+            # The code is part of the event: the page renders `coder_err_<code>`, and without it a
+            # failed run can only show the raw exception text.
+            failure = result["error"]
             write({"type": "run.failed", "sequence": sequence + 1,
-                   "error": str(result["error"])})
+                   "error": str(failure),
+                   "error_code": str(getattr(failure, "code", "") or "")})
             return
         response = result.get("response") or {}
         checkpoint = response.get("checkpoint")
@@ -525,6 +772,44 @@ def make_handler(bridge, dist):
                 parts = [part for part in path[len("/ask/"):].split("/") if part]
                 if parts[:2] == ["sql_coder", "databases"] and method == "GET":
                     return self.send_json(bridge.databases())
+                if parts[:2] == ["sql_coder", "settings"]:
+                    rest = parts[2:]
+                    if not rest and method == "GET":
+                        return self.send_json(bridge.settings_view())
+                    if not rest and method == "PUT":
+                        return self.send_json(bridge.save_settings(self.body()))
+                    if rest == ["test"] and method == "POST":
+                        return self.send_json(bridge.test_llm(self.body()))
+                    return self.send_json({"error": "not found", "path": path}, 404)
+                if parts[:2] == ["sql_coder", "connections"]:
+                    rest = parts[2:]
+                    if not rest and method == "GET":
+                        return self.send_json(bridge.connections())
+                    if not rest and method == "POST":
+                        return self.send_json(bridge.save_connection(self.body()))
+                    if rest == ["test"] and method == "POST":
+                        return self.send_json(bridge.test_connection(payload=self.body()))
+                    if len(rest) == 1 and method == "PUT":
+                        return self.send_json(bridge.save_connection(self.body(), rest[0]))
+                    if len(rest) == 1 and method == "DELETE":
+                        return self.send_json(bridge.delete_connection(rest[0]))
+                    if len(rest) == 2 and rest[1] == "test" and method == "POST":
+                        return self.send_json(bridge.test_connection(rest[0]))
+                    return self.send_json({"error": "not found", "path": path}, 404)
+                if parts[:2] == ["sql_coder", "semantic"]:
+                    rest = parts[2:]
+                    if not rest and method == "GET":
+                        return self.send_json(bridge.semantic_files())
+                    if len(rest) == 1 and method == "GET":
+                        return self.send_json(bridge.semantic_raw(rest[0]))
+                    if len(rest) == 2 and rest[1] == "structure" and method == "GET":
+                        return self.send_json(bridge.semantic_structure(rest[0]))
+                    if len(rest) == 2 and rest[1] == "raw" and method == "GET":
+                        return self.send_json(bridge.semantic_raw(rest[0]))
+                    if len(rest) == 2 and rest[1] == "scan" and method == "POST":
+                        body = self.body()
+                        return self.sse(lambda write: bridge.scan_semantic(rest[0], body, write))
+                    return self.send_json({"error": "not found", "path": path}, 404)
                 if parts[:2] == ["sql_coder", "workspaces"]:
                     if len(parts) == 2 and method == "GET":
                         return self.send_json([bridge.detail(w["id"]) for w in bridge.windows()])
@@ -553,6 +838,8 @@ def make_handler(bridge, dist):
                     if len(rest) == 2 and rest[0] == "runs" and method == "GET":
                         return self.send_json(bridge.app.status(run_id=rest[1]))
                 return self.send_json({"error": "not found", "path": path}, 404)
+            except settings.SettingsError as error:
+                return self.send_json({"error": str(error), "error_code": error.code}, error.status)
             except KeyError as error:
                 return self.send_json({"error": f"工作区不存在：{error}"}, 404)
             except Exception as error:

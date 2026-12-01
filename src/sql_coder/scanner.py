@@ -4,7 +4,8 @@ from .extraction.knowledge import DatabaseKnowledgeGenerator
 from .extraction.dd_export import render_knowledge
 
 
-def scan(config, *, database=None, schemas=None, tables=None, sample_rows=None, enrich=False, model=None):
+def scan(config, *, database=None, schemas=None, tables=None, sample_rows=None, enrich=False, model=None,
+         progress=None):
     if enrich:
         from .errors import ContractError
         raise ContractError("--enrich is unavailable for source-equivalent YAML export")
@@ -18,10 +19,16 @@ def scan(config, *, database=None, schemas=None, tables=None, sample_rows=None, 
         reader_options["schemas"] = schemas
     if tables is not None:
         reader_options["tables"] = tables
+    report = progress or (lambda step, done, total: None)
     reader = DatabaseReader(config, database=database, **reader_options)
     try:
+        report("connect", 0, 1)
         inventory = reader.read()
-        data = reader.read_with_samples(inventory["table_names"])
+        names = inventory["table_names"]
+        # The table list is what the progress bar can honestly report before any column is read.
+        report("tables", len(names), len(names))
+        data = reader.read_with_samples(
+            names, progress=lambda done, total: report("columns", done, total))
     finally:
         reader.close()
     generator_options = dict(options.get("generator", {}))

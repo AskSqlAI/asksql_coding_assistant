@@ -491,8 +491,15 @@ class CoderApplication:
             except BaseException as error:
                 status="cancelled" if isinstance(error,(CoderCancelled,KeyboardInterrupt)) else "failed"
                 repository.save_context(context)
-                self.finish_run(run_id,status,error_type=type(error).__name__)
-                self.workspace.event(run_id,"run.failed",{"status":status,"error_type":type(error).__name__})
+                # The code travels with the failure: without it the event only said "CoderError",
+                # so neither the page nor a batch run could tell "decision unparseable" from
+                # "generator fell over" — every failure looked the same and none was nameable.
+                failure={"status":status,"error_type":type(error).__name__,
+                         "error_code":str(getattr(error,"code","") or ""),
+                         "error":str(error)[:500]}
+                self.finish_run(run_id,status,error_type=type(error).__name__,
+                                error_code=failure["error_code"])
+                self.workspace.event(run_id,"run.failed",failure)
                 error.details = {**getattr(error,"details",{}), "run_id":run_id,"session_id":session["id"],
                                  "window_id":session["window_id"],"sql_version":context.sql_version}
                 raise
