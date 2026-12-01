@@ -41,7 +41,7 @@ const items = computed(() => [
   display: flex; flex-direction: column; align-items: center; gap: 10px;
 }
 .unit {
-  width: 52px; padding: 6px 5px; border: 0; background: transparent; cursor: pointer;
+  width: 52px; padding: 6px 0; border: 0; background: transparent; cursor: pointer;
   border-radius: 12px; display: flex; flex-direction: column; align-items: center; gap: 3px;
   color: #6b7280; font: inherit; transition: background .2s ease;
 }

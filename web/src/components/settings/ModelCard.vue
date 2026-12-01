@@ -17,7 +17,8 @@
     <div class="row">
       <span class="label">{{ t('settings_model_name') }}</span>
       <div class="control">
-        <NSelect v-model:value="form.model" :options="modelOptions" filterable tag class="narrow" />
+        <NAutoComplete v-model:value="form.model" :options="modelOptions" class="narrow"
+          :placeholder="modelPlaceholder" />
       </div>
     </div>
     <div v-if="form.provider === 'generic'" class="row">
@@ -37,7 +38,7 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
-import { NButton, NInput, NSelect, useMessage } from 'naive-ui'
+import { NAutoComplete, NButton, NInput, NSelect, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api.js'
 import ErrorDialog from '@/components/settings/ErrorDialog.vue'
@@ -56,16 +57,14 @@ const form = reactive({ provider: 'deepseek', model: '', base_url: '', api_key: 
 
 const presets = computed(() => props.llm?.presets || [])
 const providerOptions = computed(() => presets.value.map((item) => ({ label: item.label, value: item.id })))
-// A preset carries the models it serves; the select still accepts a typed name for new releases.
+// The model is typed, not chosen from a list: vendors ship new names faster than any preset can
+// follow, and a closed list turns "my model is not there" into a dead end. The presets below the
+// input are suggestions the user can click to fill.
 const modelOptions = computed(() => {
   const preset = presets.value.find((item) => item.id === form.provider)
-  const options = (preset?.models || []).map((name) => ({ label: name, value: name }))
-  // A configured model can be newer than the preset list; keep it selectable instead of blank.
-  if (form.model && !options.some((item) => item.value === form.model)) {
-    options.unshift({ label: form.model, value: form.model })
-  }
-  return options
+  return (preset?.models || []).map((name) => ({ label: name, value: name }))
 })
+const modelPlaceholder = computed(() => modelOptions.value[0]?.value || '')
 
 const fill = (value) => {
   if (!value) return
