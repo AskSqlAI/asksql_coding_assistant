@@ -219,14 +219,20 @@ watch(() => [props.messages.length, props.draft?.content], () => {
   })
 })
 
+// A command on its own is a complete request: /sql_explain or /sql_fix about the current SQL.
+// Without a default the page would send an empty instruction, so the command menu selection
+// would need a second typed message before Enter did anything.
+const INTENT_DEFAULT = { sql_fix: 'coder_intent_fix_default', sql_explain: 'coder_intent_explain_default' }
+
 const send = () => {
+  if (props.busy) return
   const raw = text.value.trim()
-  if (!raw || props.busy) return
   const parsed = parseCoderCommands(raw)
   if (parsed.unknown) {
     commandError.value = t('coder_chat_unknown_command', { name: parsed.unknown })
     return
   }
+  if (!raw && intent.value === 'auto') return
   let profile = props.codingProfile
   let nextIntent = intent.value
   for (const id of parsed.commands) {
@@ -234,7 +240,10 @@ const send = () => {
     else nextIntent = id
   }
   if (profile !== props.codingProfile) emit('update:codingProfile', profile)
-  const content = parsed.content || ''
+  let content = parsed.content || ''
+  if (!content && nextIntent !== 'auto' && INTENT_DEFAULT[nextIntent]) {
+    content = String(t(INTENT_DEFAULT[nextIntent])).trim()
+  }
   if (!content && nextIntent === intent.value) return
   const extra = { mode: props.mode, coding_profile: profile, request_intent: nextIntent }
   text.value = ''
