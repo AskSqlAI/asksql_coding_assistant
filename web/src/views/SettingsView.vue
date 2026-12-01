@@ -15,20 +15,20 @@
       <div v-else-if="!connections.length" class="empty">{{ t('settings_connections_empty') }}</div>
       <div v-else class="list">
         <ConnectionRow v-for="item in connections" :key="item.source_id" :connection="item"
-          @edit="openEdit" @changed="loadConnections" />
+          :progress="scans[item.source_id]" @edit="openEdit" @changed="loadConnections"
+          @retry="(row) => startScan(row.source_id, true)" />
       </div>
     </section>
 
-    <ConnectionDialog v-model:show="dialogVisible" :connection="editing"
-      @saved="() => loadConnections()" />
+    <ConnectionDialog v-model:show="dialogVisible" :connection="editing" @saved="handleSaved" />
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { NButton, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { request } from '@/api.js'
+import { request, streamRequest } from '@/api.js'
 import ModelCard from '@/components/settings/ModelCard.vue'
 import ConnectionRow from '@/components/settings/ConnectionRow.vue'
 import ConnectionDialog from '@/components/settings/ConnectionDialog.vue'
@@ -40,6 +40,9 @@ const connections = ref([])
 const loading = ref(true)
 const dialogVisible = ref(false)
 const editing = ref(null)
+// Scans run here, not inside the dialog: a remote database can take minutes and saving must not
+// look frozen for that long.
+const scans = reactive({})
 
 const loadSettings = async () => {
   try {
@@ -55,6 +58,48 @@ const loadConnections = async () => {
   } catch (error) {
     message.error(error.message)
   } finally { loading.value = false }
+}
+
+const stepText = (event) => {
+  if (event.step === 'connect') return t('settings_scan_connect')
+  if (event.step === 'tables') return `${t('settings_scan_tables')} · ${event.done}`
+  if (event.step === 'columns') return `${t('settings_scan_columns')} · ${event.done}/${event.total}`
+  return t('settings_scan_write')
+}
+const stepPercent = (event) => {
+  if (event.step === 'connect') return 8
+  if (event.step === 'tables') return 36
+  if (event.step === 'columns') return 36 + 54 * (event.total ? event.done / event.total : 1)
+  return 96
+}
+
+const startScan = async (sourceId, retry = false) => {
+  const current = scans[sourceId]
+  if (current && !current.error && !retry) return
+  scans[sourceId] = { text: t('settings_scan_connect'), percent: 4, error: '' }
+  let failure = ''
+  try {
+    await streamRequest(`/sql_coder/semantic/${encodeURIComponent(sourceId)}/scan`, {}, (event) => {
+      const state = scans[sourceId]
+      if (!state) return
+      if (event.type === 'scan.step') {
+        state.text = stepText(event)
+        state.percent = stepPercent(event)
+      } else if (event.type === 'scan.error') {
+        failure = event.message || event.error_code
+      }
+    })
+    if (failure) throw new Error(failure)
+    delete scans[sourceId]
+    await loadConnections()
+  } catch (error) {
+    scans[sourceId] = { text: '', percent: 0, error: error.message }
+  }
+}
+
+const handleSaved = async ({ connection, scan }) => {
+  await loadConnections()
+  if (scan) startScan(connection.source_id)
 }
 
 const openCreate = () => { editing.value = null; dialogVisible.value = true }

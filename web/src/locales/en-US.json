@@ -568,5 +568,7 @@
   "settings_provider": "Provider",
   "coder_tool_update_memory": "Updating business definitions",
   "coder_tool_memory_daily": "Writing the session summary",
-  "settings_save_generate": "Save & generate semantic file"
+  "settings_save_generate": "Save & generate semantic file",
+  "settings_retry": "Retry",
+  "settings_semantic_missing": "No semantic file"
 }

@@ -31,7 +31,6 @@ from sql_coder.runtime import CoderApplication
 from sql_coder.store import SessionRepository
 
 RUN_LOCK = threading.Lock()
-STREAM_LOCK = threading.Lock()
 
 
 def load_semantics():
@@ -923,8 +922,10 @@ def make_handler(bridge, dist):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
-            with STREAM_LOCK:
-                run(write)
+            # No global lock here: every request owns its socket, and serialising the streams
+            # meant one slow scan (minutes on a remote catalog) blocked the chat stream and every
+            # other scan behind it.
+            run(write)
 
         def serve_static(self, path):
             if not dist.exists():

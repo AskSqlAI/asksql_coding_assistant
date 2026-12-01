@@ -568,5 +568,7 @@
   "settings_provider": "供应商",
   "coder_tool_update_memory": "正在更新业务口径",
   "coder_tool_memory_daily": "正在整理本轮记录",
-  "settings_save_generate": "保存并生成语义文件"
+  "settings_save_generate": "保存并生成语义文件",
+  "settings_retry": "重试",
+  "settings_semantic_missing": "未生成语义文件"
 }
