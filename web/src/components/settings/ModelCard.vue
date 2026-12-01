@@ -3,7 +3,7 @@
     <header class="card-head">
       <span class="title">{{ t('settings_model') }}</span>
       <span class="spacer"></span>
-      <span v-if="testResult" class="result" :class="{ bad: !testResult.ok }">{{ resultText }}</span>
+      <span v-if="testResult" class="result">{{ resultText }}</span>
       <NButton text :loading="testing" @click="test">{{ t('settings_test') }}</NButton>
       <NButton text type="primary" :loading="saving" @click="save">{{ t('settings_save') }}</NButton>
     </header>
@@ -22,6 +22,7 @@
           :placeholder="llm?.has_key ? `••••${llm.key_hint || ''}` : ''" />
       </div>
     </div>
+    <ErrorDialog v-model:show="errorVisible" :code="errorInfo.code" :message="errorInfo.message" />
   </section>
 </template>
 
@@ -30,6 +31,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { NButton, NInput, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api.js'
+import ErrorDialog from '@/components/settings/ErrorDialog.vue'
 
 const props = defineProps({ llm: { type: Object, default: null } })
 const emit = defineEmits(['saved'])
@@ -39,6 +41,8 @@ const message = useMessage()
 const saving = ref(false)
 const testing = ref(false)
 const testResult = ref(null)
+const errorVisible = ref(false)
+const errorInfo = reactive({ code: '', message: '' })
 const form = reactive({ base_url: '', model: '', api_key: '' })
 
 watch(() => props.llm, (value) => {
@@ -50,8 +54,7 @@ watch(() => props.llm, (value) => {
 
 const resultText = computed(() => {
   const result = testResult.value
-  if (!result) return ''
-  return result.ok ? `${t('settings_test_ok')} · ${result.latency_ms}ms` : (result.message || result.error_code)
+  return result ? `${t('settings_test_ok')} · ${result.latency_ms}ms` : ''
 })
 
 const payload = () => ({
@@ -78,9 +81,19 @@ const test = async () => {
   testing.value = true
   testResult.value = null
   try {
-    testResult.value = await request.post('/sql_coder/settings/test', payload())
+    const result = await request.post('/sql_coder/settings/test', payload())
+    if (result.ok) {
+      testResult.value = result
+    } else {
+      testResult.value = null
+      errorInfo.code = result.error_code || ''
+      errorInfo.message = result.message || ''
+      errorVisible.value = true
+    }
   } catch (error) {
-    message.error(error.message)
+    errorInfo.code = ''
+    errorInfo.message = error.message
+    errorVisible.value = true
   } finally { testing.value = false }
 }
 </script>
@@ -91,7 +104,6 @@ const test = async () => {
 .title { font-size: 14px; font-weight: 500; color: #333; }
 .spacer { flex: 1; }
 .result { font-size: 12px; color: #177a4c; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.result.bad { color: #c0392b; }
 .row { display: flex; align-items: center; gap: 14px; padding: 11px 2px; }
 .row + .row { border-top: 1px solid #eceef3; }
 .label { flex: 0 0 150px; font-size: 12.5px; color: #374151; }

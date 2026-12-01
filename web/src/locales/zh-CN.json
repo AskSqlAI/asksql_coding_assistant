@@ -559,5 +559,10 @@
   "ds_data_preview": "数据（前 10 条）",
   "ds_rows_loading": "读取中…",
   "ds_rows_empty": "没有数据",
-  "ds_rows_error": "读取失败"
+  "ds_rows_error": "读取失败",
+  "settings_test_failed": "测试失败",
+  "settings_error_code": "错误码",
+  "settings_copy": "复制",
+  "settings_copied": "已复制",
+  "settings_close": "关闭"
 }

@@ -134,8 +134,13 @@ def normalize_connection(payload, existing=None):
     if dialect == "sqlite":
         if not entry.get("path"):
             raise SettingsError("SQLite 需要文件路径", code="PATH_REQUIRED")
-        for field in ("host", "port", "username", "database", "charset"):
+        for field in ("host", "port", "username", "database", "charset", "password"):
             entry.pop(field, None)
+    else:
+        # `secrets()` requires exactly one of password/_env/_file. A connection with no password
+        # is legal (trusted local MySQL), so keep the key and let the server answer with its real
+        # authentication error instead of a configuration one.
+        entry.setdefault("password", "")
     return entry
 
 
@@ -245,7 +250,7 @@ def test_database(entry, base):
             code = "DB_NOT_FOUND"
         else:
             code = "DB_CONNECT_FAILED"
-        return {"ok": False, "error_code": code, "message": message[:400]}
+        return {"ok": False, "error_code": code, "message": message[:4000]}
     finally:
         if connection is not None:
             try:
@@ -271,8 +276,8 @@ def test_llm(llm):
             response.read()
         return {"ok": True, "latency_ms": int((time.monotonic() - started) * 1000)}
     except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:300]
+        detail = error.read().decode("utf-8", "replace")[:4000]
         code = "LLM_AUTH_FAILED" if error.code in (401, 403) else "LLM_REQUEST_FAILED"
         return {"ok": False, "error_code": code, "message": f"{error.code} {detail}".strip()}
     except Exception as error:  # noqa: BLE001 — transport failures are the answer here
-        return {"ok": False, "error_code": "LLM_UNREACHABLE", "message": str(error)[:300]}
+        return {"ok": False, "error_code": "LLM_UNREACHABLE", "message": str(error)[:4000]}

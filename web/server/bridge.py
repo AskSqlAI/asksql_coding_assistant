@@ -211,7 +211,13 @@ class Bridge:
             if entry is None:
                 raise settings.SettingsError("连接不存在", code="CONNECTION_NOT_FOUND", status=404)
         else:
-            entry = settings.normalize_connection(self._absolute_path(payload))
+            payload = self._absolute_path(payload)
+            stored = (settings.connection_entries(document).get(payload.get("source_id"))
+                      if payload.get("source_id") else None)
+            # Editing a connection does not send the stored password back to the browser; a test
+            # that leaves it blank must still use it, otherwise every edit-time test fails with a
+            # configuration error instead of testing the real credentials.
+            entry = settings.normalize_connection(payload, existing=stored or None)
         return settings.test_database(entry, REPO_ROOT)
 
     # ── semantic files ───────────────────────────────────────────────────────

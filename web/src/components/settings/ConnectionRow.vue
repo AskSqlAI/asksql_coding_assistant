@@ -4,10 +4,7 @@
     <div class="body">
       <div class="name">{{ connection.source_id }}</div>
       <div class="meta">{{ meta }}</div>
-      <div v-if="semantic?.exists" class="semantic">
-        {{ fileName }} · {{ semantic.tables }} {{ t('unit_tables') }}
-        <template v-if="generatedAt"> · {{ generatedAt }}</template>
-      </div>
+      <div v-if="semantic?.exists" class="semantic">{{ semanticText }}</div>
       <div v-if="progress.active" class="progress">
         <span>{{ progress.text }}</span>
         <span class="bar"><i :style="{ width: progress.percent + '%' }"></i></span>
@@ -57,6 +54,9 @@ const meta = computed(() => {
 })
 const fileName = computed(() => (semantic.value.file || '').split(/[\\/]/).pop())
 const generatedAt = computed(() => String(semantic.value.generated_at || '').replace('T', ' ').slice(0, 16))
+// 拼成一行再截断：拆成多个 span 时省略号不会生效，长路径会直接压到操作区下面
+const semanticText = computed(() => [fileName.value, `${semantic.value.tables} ${t('unit_tables')}`, generatedAt.value]
+  .filter(Boolean).join(' · '))
 
 const stepText = (event) => {
   if (event.step === 'connect') return t('settings_scan_connect')
@@ -125,8 +125,10 @@ const remove = async () => {
 }
 .body { flex: 1; min-width: 0; }
 .name { font-size: 13px; color: #333; }
-.meta { font-size: 11.5px; color: #666; padding-top: 3px; }
-.semantic { font-size: 11.5px; color: #666; padding-top: 3px; }
+.meta, .semantic {
+  font-size: 11.5px; color: #666; padding-top: 3px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .acts { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; font-size: 12px; }
 .progress { display: flex; align-items: center; gap: 8px; padding-top: 7px; font-size: 11.5px; color: #666; }
 .bar { flex: 0 0 220px; height: 4px; border-radius: 3px; background: #eef0f5; overflow: hidden; }

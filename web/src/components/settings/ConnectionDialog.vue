@@ -46,12 +46,13 @@
     <template #footer>
       <div class="footer">
         <NButton text type="primary" :loading="testing" @click="test">{{ t('settings_test') }}</NButton>
-        <span v-if="testResult" class="test-result" :class="{ bad: !testResult.ok }">{{ testText }}</span>
+        <span v-if="testResult" class="test-result">{{ testText }}</span>
         <span class="spacer"></span>
         <NButton @click="emit('update:show', false)">{{ t('sql_coder_cancel') }}</NButton>
         <NButton type="primary" :loading="saving" @click="save">{{ t('settings_save') }}</NButton>
       </div>
     </template>
+    <ErrorDialog v-model:show="errorVisible" :code="errorInfo.code" :message="errorInfo.message" />
   </NModal>
 </template>
 
@@ -60,6 +61,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { NButton, NInput, NModal, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api.js'
+import ErrorDialog from '@/components/settings/ErrorDialog.vue'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -73,6 +75,8 @@ const DIALECTS = ['mysql', 'postgresql', 'sqlite']
 const saving = ref(false)
 const testing = ref(false)
 const testResult = ref(null)
+const errorVisible = ref(false)
+const errorInfo = reactive({ code: '', message: '' })
 
 const form = reactive({ source_id: '', dialect: 'mysql', host: '', port: '', database: '',
   username: '', password: '', path: '' })
@@ -112,16 +116,25 @@ const payload = () => ({
 
 const testText = computed(() => {
   const result = testResult.value
-  if (!result) return ''
-  return result.ok ? `${t('settings_test_ok')} · ${result.version || ''}`.trim() : (result.message || result.error_code)
+  return result ? `${t('settings_test_ok')} · ${result.version || ''}`.trim() : ''
 })
 
 const test = async () => {
   testing.value = true
   try {
-    testResult.value = await request.post('/sql_coder/connections/test', payload())
+    const result = await request.post('/sql_coder/connections/test', payload())
+    if (result.ok) {
+      testResult.value = result
+    } else {
+      testResult.value = null
+      errorInfo.code = result.error_code || ''
+      errorInfo.message = result.message || ''
+      errorVisible.value = true
+    }
   } catch (error) {
-    message.error(error.message)
+    errorInfo.code = ''
+    errorInfo.message = error.message
+    errorVisible.value = true
   } finally { testing.value = false }
 }
 
@@ -156,5 +169,4 @@ const save = async () => {
 .footer { display: flex; align-items: center; gap: 10px; }
 .footer .spacer { flex: 1; }
 .test-result { font-size: 12px; color: #177a4c; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.test-result.bad { color: #c0392b; }
 </style>
