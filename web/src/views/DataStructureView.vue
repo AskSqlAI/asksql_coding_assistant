@@ -277,6 +277,11 @@ onUnmounted(() => {
 .splitter-v::after { top: 4px; bottom: 4px; left: 4px; width: 1px; }
 .splitter-h { height: 9px; cursor: row-resize; }
 .splitter-h::after { left: 0; right: 0; top: 4px; height: 1px; }
+
+/* Scrolling still works; the bar is what makes a dense list look noisy. */
+.rows, .cols-wrap, .data-body, .table-wrap { scrollbar-width: none; -ms-overflow-style: none; }
+.rows::-webkit-scrollbar, .cols-wrap::-webkit-scrollbar,
+.data-body::-webkit-scrollbar, .table-wrap::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .panel { background: #fff; border-radius: 12px; padding: 12px 14px; min-height: 0; display: flex; flex-direction: column; }
 .panel-head { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; }
 .panel-title { font-size: 12.5px; font-weight: 500; color: #333; }
@@ -290,7 +295,7 @@ onUnmounted(() => {
 .row-name { font-size: 12.5px; color: #374151; }
 .row-comment { font-size: 11px; color: #666; padding-top: 2px; }
 .row-count { margin-left: auto; font-size: 11px; color: #9aa3b2; white-space: nowrap; }
-.detail { overflow: hidden; }
+.detail { flex: 1; min-width: 0; overflow: hidden; }
 .detail-title { margin: 0; font-size: 16px; font-weight: 500; color: #333; }
 .detail-meta { font-size: 11.5px; color: #666; padding: 4px 0 12px; }
 /* The column list takes the leftover height and scrolls on its own, so the sample rows keep a
