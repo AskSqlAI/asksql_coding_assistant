@@ -43,10 +43,14 @@
         </label>
       </template>
     </div>
+    <div v-if="progressText" class="progress-row">
+      <span class="progress-text">{{ progressText }}</span>
+      <span class="progress-bar"><i :style="{ width: progressPercent + '%' }"></i></span>
+    </div>
     <template #footer>
       <div class="footer">
         <NButton text type="primary" :loading="testing" :disabled="saving" @click="test">{{ t('settings_test') }}</NButton>
-        <span v-if="!saving && testResult" class="test-result">{{ testText }}</span>
+        <span v-if="!progressText && testResult" class="test-result">{{ testText }}</span>
         <span class="spacer"></span>
         <NButton :disabled="saving" @click="emit('update:show', false)">{{ t('sql_coder_cancel') }}</NButton>
         <NButton type="primary" :loading="saving" @click="save">{{ t('settings_save_generate') }}</NButton>
@@ -60,7 +64,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { NButton, NInput, NModal } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { request } from '@/api.js'
+import { request, streamRequest } from '@/api.js'
 import ErrorDialog from '@/components/settings/ErrorDialog.vue'
 
 const props = defineProps({
@@ -73,6 +77,8 @@ const { t } = useI18n()
 const DIALECTS = ['mysql', 'postgresql', 'sqlite']
 const saving = ref(false)
 const testing = ref(false)
+const progressText = ref('')
+const progressPercent = ref(0)
 const testResult = ref(null)
 const errorVisible = ref(false)
 const errorInfo = reactive({ code: '', message: '' })
@@ -123,6 +129,38 @@ const needsScan = computed(() => {
   return fields.some((field) => String(props.connection?.[field] ?? '') !== String(form[field] ?? ''))
 })
 
+const stepText = (event) => {
+  if (event.step === 'connect') return t('settings_scan_connect')
+  if (event.step === 'tables') return `${t('settings_scan_tables')} · ${event.done}`
+  if (event.step === 'columns') return `${t('settings_scan_columns')} · ${event.done}/${event.total}`
+  return t('settings_scan_write')
+}
+const stepPercent = (event) => {
+  if (event.step === 'connect') return 8
+  if (event.step === 'tables') return 36
+  if (event.step === 'columns') return 36 + 54 * (event.total ? event.done / event.total : 1)
+  return 96
+}
+
+const scanSemantic = async (sourceId) => {
+  let failure = ''
+  progressText.value = t('settings_scan_connect')
+  progressPercent.value = 4
+  await streamRequest(`/sql_coder/semantic/${encodeURIComponent(sourceId)}/scan`, {}, (event) => {
+    if (event.type === 'scan.step') {
+      progressText.value = stepText(event)
+      progressPercent.value = stepPercent(event)
+    } else if (event.type === 'scan.error') {
+      failure = event.message || event.error_code
+    }
+  })
+  if (failure) {
+    const error = new Error(failure)
+    error.code = 'SEMANTIC_SCAN_FAILED'
+    throw error
+  }
+}
+
 const testText = computed(() => {
   const result = testResult.value
   return result ? `${t('settings_test_ok')} · ${result.version || ''}`.trim() : ''
@@ -155,16 +193,16 @@ const save = async () => {
     const saved = editing.value
       ? await request.put(`/sql_coder/connections/${encodeURIComponent(props.connection.source_id)}`, body)
       : await request.post('/sql_coder/connections', body)
-    // The scan reads every table and can take minutes on a remote server. Waiting for it here
-    // would keep the dialog spinning with nothing to do, so the save ends the dialog and the
-    // settings page runs the scan against the row it just added.
-    emit('saved', { connection: saved, scan: needsScan.value })
+    // The dialog stays open for the scan and reports each step: on a remote catalog it takes
+    // minutes, and closing here would leave the user watching a row with no readable progress.
+    if (needsScan.value) await scanSemantic(saved.source_id)
+    emit('saved', saved)
     emit('update:show', false)
   } catch (error) {
     errorInfo.code = error.code || ''
     errorInfo.message = error.message
     errorVisible.value = true
-  } finally { saving.value = false }
+  } finally { saving.value = false; progressText.value = ''; progressPercent.value = 0 }
 }
 </script>
 
@@ -180,6 +218,10 @@ const save = async () => {
   background: #f7f8fb; color: #666; font: inherit; font-size: 12px;
 }
 .seg button.on { background: #e7ecff; color: #4362e8; font-weight: 500; }
+.progress-row { display: flex; align-items: center; gap: 10px; padding: 12px 0 2px; }
+.progress-text { font-size: 12px; color: #374151; white-space: nowrap; }
+.progress-bar { flex: 1; height: 4px; border-radius: 3px; background: #eef0f5; overflow: hidden; }
+.progress-bar i { display: block; height: 100%; width: 0; background: #4362e8; transition: width .4s ease; }
 .footer { display: flex; align-items: center; gap: 10px; }
 .footer .spacer { flex: 1; }
 .test-result { font-size: 12px; color: #177a4c; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
