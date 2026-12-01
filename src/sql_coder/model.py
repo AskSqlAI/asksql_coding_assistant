@@ -5,6 +5,7 @@ from .agent.json_repair import (MAX_DECISION_CHARS, close_unbalanced_json, strip
                                 trim_extra_closers)
 from .core.sql_coder_contracts import CoderError
 from .errors import ContractError, ModelError
+from .providers import canonical_provider, resolve_base_url
 from .serialization import json_default
 
 # Chat Completions is the only protocol, so every vendor below is reached over the same
@@ -173,9 +174,17 @@ class ModelClient:
     """User-configured Chat Completions transport over the OpenAI SDK; no request retries."""
     def __init__(self, config, token=None, log=None):
         self.config, self.token, self.log = config, token, log
-        self.values = config.require("llm","base_url","model")
+        # A provider is enough to reach a hosted API: the preset carries the base URL, so a
+        # config no longer has to repeat what the vendor documents.
+        self.values = config.require("llm","model")
         self.model = str(self.values["model"])
-        self.base_url = str(self.values["base_url"]).rstrip("/")
+        declared = str(self.values.get("provider") or "").strip().lower()
+        base_url = resolve_base_url(canonical_provider(declared) or declared,
+                                    self.values.get("base_url"))
+        if not base_url:
+            raise ContractError("llm.base_url is required when llm.provider is 'generic'",
+                                provider=declared or "generic")
+        self.base_url = base_url
         self.provider = self._provider()
         self.reasoning = self._provider_reasons()
         self.timeout = self.values.get("timeout_seconds", 120)
@@ -186,6 +195,8 @@ class ModelClient:
 
     def _provider(self):
         declared = str(self.values.get("provider") or "").strip().lower()
+        # Aliases (moonshot, ark, custom, ollama...) name the same transport under another label.
+        declared = canonical_provider(declared) or declared
         if declared:
             if declared not in PROVIDERS:
                 raise ContractError("Unsupported llm.provider",

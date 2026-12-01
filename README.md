@@ -147,7 +147,7 @@ cp examples/runtime.example.yaml coder.yaml
 
 - **Where:** the repository root, next to the README, is fine. The file name is free-form — point at it with `--config`; these docs use `coder.yaml` so the commands can be copied verbatim.
 - **One template only:** `examples/runtime.example.yaml` holds the whole configuration (comments in English) — MySQL + DeepSeek by default, with PostgreSQL / SQLite / several-database layouts in sections 1.1-1.3 and nine model vendors plus self-hosted gateways in sections 2.1-2.10, all inside the same file. Those alternative blocks are commented out: delete the corresponding main block, then uncomment.
-- **Nine values to change:** marked `[REQUIRED]` in the template (database id `source_id`, host, port, database name, account, password, and the model `base_url`/`model`/`api_key`). Fill them in and it runs — no environment variables to set.
+- **Eight values to change:** marked `[REQUIRED]` in the template (database id `source_id`, host, port, database name, account, password, and the model `model`/`api_key`). `provider` names the vendor and the address follows from it; `base_url` is only needed for a custom gateway.
 - **Credentials are plaintext:** the password and API key sit directly in `coder.yaml`, which `.gitignore` excludes. To share one file, switch `password:`/`api_key:` to `password_env:`/`api_key_env:` and export the variables.
 - **Path rule (the usual trap):** relative paths inside the file (`runtime.workspace`, a SQLite `path`) resolve against **the configuration file's directory**; command-line arguments (`--output`, `--semantic`, `--input`) resolve against **your current directory**. The template writes `./content`, which lands on `<repo>/content` once copied to the root.
 - **A `--request` JSON follows a third rule:** its `semantic_file` and `sql_file` resolve against `runtime.workspace`, not the current directory.
@@ -182,7 +182,7 @@ SQLite needs no host/port/username; it uses `path: ./demo.sqlite` instead, resol
 | Field | Meaning | How to fill |
 | --- | --- | --- |
 | `provider` | Vendor identifier (optional) | Chooses how vendor-private parameters are sent: `deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`. Omit it and the vendor is inferred from the URL and model name |
-| `base_url` | Model service address | Copy the column from [Model endpoints](#model-endpoints-url-protocol-and-templates). **Never append `/chat/completions`** — the program adds it. Prefixes such as `/v1`, `/v3`, `/compatible-mode/v1` must be included where the table shows them; nothing is added or removed for you |
+| `base_url` | Model service address | **Optional.** A known `provider` supplies it; fill it only for `generic` (your own gateway, vLLM, Ollama, one-api). **Never append `/chat/completions`** — the program adds it |
 | `model` | Model name | Must match a model available to your account exactly, case included |
 | `api_key` | API key | Write the `sk-...` key itself. `api_key_env: VAR_NAME` also works (pick one) |
 | `timeout_seconds` | Per-call time limit | Default 120; 180–300 for models that reason by default (MiniMax, GLM, Hunyuan) |
@@ -193,6 +193,24 @@ SQLite needs no host/port/username; it uses `path: ./demo.sqlite` instead, resol
 The program **never turns a vendor's deep reasoning on by itself**. `provider` affects two things only: DeepSeek is explicitly told to disable thinking, and OpenAI reasoning models switch to the `developer` role. Everything else follows the vendor default, which is why the same model is sometimes slow — it is reasoning. There is no configuration switch to enable it.
 
 `base_url` is where most first attempts fail. The rule and the vendor table are in [Model endpoints](#model-endpoints-url-protocol-and-templates); copy-paste blocks live in sections 2.1-2.10 of `examples/runtime.example.yaml`.
+
+**Model settings can also come from the environment.** The file still supplies the database and the
+workspace; these four variables override the `llm` section, so a shared file never has to carry a
+key:
+
+```bash
+export CODER_LLM_PROVIDER=deepseek      # vendor; its address is applied automatically
+export CODER_LLM_MODEL=deepseek-chat
+export CODER_LLM_API_KEY=sk-...
+# export CODER_LLM_BASE_URL=...         # only for a custom gateway
+```
+
+When `CODER_LLM_PROVIDER` names a known vendor, an inherited `base_url` in the file is dropped
+instead of being mixed with the new vendor's address; set `CODER_LLM_BASE_URL` to keep a custom
+endpoint.
+
+The settings page in the web bridge offers the same list: choose a provider, pick or type a model,
+paste the key. The address field only appears for the custom provider.
 
 **`runtime` / `memory` sections (required — leave as-is on the first run)**
 

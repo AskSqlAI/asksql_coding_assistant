@@ -16,6 +16,9 @@ from pathlib import Path
 import yaml
 from sqlalchemy import text
 
+from sql_coder.providers import (canonical_provider, infer_provider, provider_options,
+                                 resolve_base_url)
+
 DIALECTS = ("mysql", "postgresql", "sqlite", "mssql")
 DRIVERS = {"mysql": "pymysql", "postgresql": "psycopg2", "sqlite": "sqlite3", "mssql": "pyodbc"}
 VERSION_SQL = {
@@ -170,20 +173,40 @@ def remove_connection(document, source_id):
 def llm_view(document):
     llm = document.get("llm") or {}
     key = str(llm.get("api_key") or "")
+    provider = canonical_provider(llm.get("provider")) or infer_provider(
+        llm.get("base_url"), llm.get("model"))
     return {
-        "base_url": llm.get("base_url"),
+        "provider": provider,
         "model": llm.get("model"),
-        "timeout_seconds": llm.get("timeout_seconds"),
+        # What the client will actually call: the preset URL unless this is a custom gateway.
+        "base_url": resolve_base_url(provider, llm.get("base_url")),
         "has_key": bool(key or llm.get("api_key_env") or llm.get("api_key_file")),
         "key_hint": key[-4:] if len(key) >= 8 else "",
+        "presets": provider_options(),
     }
 
 
 def update_llm(document, payload):
     llm = document.setdefault("llm", {})
-    for field in ("base_url", "model"):
-        if payload.get(field):
-            llm[field] = str(payload[field]).strip()
+    requested = str(payload.get("provider") or "").strip()
+    provider = canonical_provider(requested)
+    if requested and not provider:
+        raise SettingsError("不支持这个模型供应商", code="INVALID_PROVIDER")
+    if provider:
+        llm["provider"] = provider
+        if provider == "generic":
+            if "base_url" in payload:
+                value = str(payload.get("base_url") or "").strip()
+                if value:
+                    llm["base_url"] = value
+                else:
+                    llm.pop("base_url", None)
+        else:
+            # The preset owns the URL. Leaving an explicit one behind would override it silently
+            # the next time the provider is changed.
+            llm.pop("base_url", None)
+    if payload.get("model"):
+        llm["model"] = str(payload["model"]).strip()
     if "api_key" in payload:
         api_key = payload["api_key"]
         if api_key is None:

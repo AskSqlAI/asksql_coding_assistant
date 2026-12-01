@@ -564,5 +564,6 @@
   "settings_error_code": "Error code",
   "settings_copy": "Copy",
   "settings_copied": "Copied",
-  "settings_close": "Close"
+  "settings_close": "Close",
+  "settings_provider": "Provider"
 }

@@ -108,7 +108,9 @@ database:
 
 # ════════════════════════════════════════════════════════════════
 # 2. llm: the model endpoint (OpenAI Chat Completions protocol)
-#    base_url stops at the prefix the vendor documents; the program appends /chat/completions:
+#    Naming a known `provider` is enough: its address is filled in for you. `base_url` is only
+#    read for `provider: generic` (your own gateway, vLLM, Ollama, one-api) or when no provider
+#    is declared at all — there it stops at the prefix the vendor documents:
 #      right: https://api.deepseek.com        wrong: https://api.deepseek.com/chat/completions
 #      right: https://api.openai.com/v1       wrong: https://api.openai.com (no /v1; nothing adds it)
 # 2.x Switching model vendors

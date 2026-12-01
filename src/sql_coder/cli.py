@@ -8,6 +8,7 @@ import traceback
 import yaml
 from filelock import Timeout as LockTimeout
 from .config import RuntimeConfig
+from .providers import canonical_provider
 from .errors import ContractError, DatabaseError, ModelError
 from .core.sql_coder_contracts import CoderError
 from .core.sql_coder_engine import CoderCancelled
@@ -137,10 +138,29 @@ def request_file(path):
     return value
 
 
+LLM_ENV={"CODER_LLM_PROVIDER":"provider","CODER_LLM_MODEL":"model",
+         "CODER_LLM_BASE_URL":"base_url","CODER_LLM_API_KEY":"api_key"}
+
+def apply_llm_env(config):
+    """Let the model service be pointed at a provider without editing the YAML.
+
+    A declared provider owns the base URL, so an inherited `base_url` from the file (possibly for a
+    different vendor) is dropped unless CODER_LLM_BASE_URL asks for one explicitly.
+    """
+    llm=config.data.setdefault("llm",{})
+    provider=canonical_provider(os.environ.get("CODER_LLM_PROVIDER"))
+    if provider and provider!="generic" and not os.environ.get("CODER_LLM_BASE_URL"):
+        llm.pop("base_url",None)
+    for name,key in LLM_ENV.items():
+        value=os.environ.get(name)
+        if value:
+            llm[key]=value
+    return config
+
 def configuration(args, required=False):
     path=args.config or os.environ.get("CODER_CONFIG")
     if path:
-        config=RuntimeConfig.load(path)
+        config=apply_llm_env(RuntimeConfig.load(path))
         if args.workspace:
             config.data["runtime"]["workspace"]=str(Path(args.workspace).resolve())
         return config

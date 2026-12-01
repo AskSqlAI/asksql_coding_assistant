@@ -8,12 +8,21 @@
       <NButton text type="primary" :loading="saving" @click="save">{{ t('settings_save') }}</NButton>
     </header>
     <div class="row">
-      <span class="label">{{ t('settings_base_url') }}</span>
-      <div class="control"><NInput v-model:value="form.base_url" /></div>
+      <span class="label">{{ t('settings_provider') }}</span>
+      <div class="control">
+        <NSelect v-model:value="form.provider" :options="providerOptions" class="narrow"
+          @update:value="chooseProvider" />
+      </div>
     </div>
     <div class="row">
       <span class="label">{{ t('settings_model_name') }}</span>
-      <div class="control"><NInput v-model:value="form.model" class="narrow" /></div>
+      <div class="control">
+        <NSelect v-model:value="form.model" :options="modelOptions" filterable tag class="narrow" />
+      </div>
+    </div>
+    <div v-if="form.provider === 'generic'" class="row">
+      <span class="label">{{ t('settings_base_url') }}</span>
+      <div class="control"><NInput v-model:value="form.base_url" class="narrow" /></div>
     </div>
     <div class="row">
       <span class="label">{{ t('settings_api_key') }}</span>
@@ -28,7 +37,7 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
-import { NButton, NInput, useMessage } from 'naive-ui'
+import { NButton, NInput, NSelect, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api.js'
 import ErrorDialog from '@/components/settings/ErrorDialog.vue'
@@ -43,14 +52,33 @@ const testing = ref(false)
 const testResult = ref(null)
 const errorVisible = ref(false)
 const errorInfo = reactive({ code: '', message: '' })
-const form = reactive({ base_url: '', model: '', api_key: '' })
+const form = reactive({ provider: 'deepseek', model: '', base_url: '', api_key: '' })
 
-watch(() => props.llm, (value) => {
+const presets = computed(() => props.llm?.presets || [])
+const providerOptions = computed(() => presets.value.map((item) => ({ label: item.label, value: item.id })))
+// A preset carries the models it serves; the select still accepts a typed name for new releases.
+const modelOptions = computed(() => {
+  const preset = presets.value.find((item) => item.id === form.provider)
+  return (preset?.models || []).map((name) => ({ label: name, value: name }))
+})
+
+const fill = (value) => {
   if (!value) return
-  form.base_url = value.base_url || ''
+  form.provider = value.provider || 'generic'
   form.model = value.model || ''
+  form.base_url = value.base_url || ''
   form.api_key = ''
-}, { immediate: true })
+}
+
+watch(() => props.llm, fill, { immediate: true })
+
+const chooseProvider = (id) => {
+  const preset = presets.value.find((item) => item.id === id)
+  const models = preset?.models || []
+  // Switching providers keeps a deliberate custom model only when the new preset serves it.
+  // The custom provider has no preset list, so the typed model must survive the switch.
+  if (models.length && !models.includes(form.model)) form.model = models[0]
+}
 
 const resultText = computed(() => {
   const result = testResult.value
@@ -59,8 +87,9 @@ const resultText = computed(() => {
 
 const payload = () => ({
   llm: {
-    base_url: form.base_url.trim(),
+    provider: form.provider,
     model: form.model.trim(),
+    base_url: form.provider === 'generic' ? form.base_url.trim() : null,
     api_key: form.api_key === '' ? null : form.api_key
   }
 })
@@ -70,6 +99,7 @@ const save = async () => {
   try {
     const result = await request.put('/sql_coder/settings', payload())
     form.api_key = ''
+    fill(result.llm)
     emit('saved', result.llm)
     message.success(t('settings_saved'))
   } catch (error) {
@@ -85,7 +115,6 @@ const test = async () => {
     if (result.ok) {
       testResult.value = result
     } else {
-      testResult.value = null
       errorInfo.code = result.error_code || ''
       errorInfo.message = result.message || ''
       errorVisible.value = true
