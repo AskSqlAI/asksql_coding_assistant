@@ -532,7 +532,6 @@
   "settings_database": "数据库",
   "settings_username": "用户名",
   "settings_password": "密码",
-  "settings_path": "文件路径",
   "settings_generate": "生成语义文件",
   "settings_regenerate": "重新生成",
   "settings_preview": "预览",

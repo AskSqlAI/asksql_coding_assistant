@@ -34,11 +34,10 @@ const message = useMessage()
 const semantic = computed(() => props.connection.semantic || {})
 const mark = computed(() => {
   const dialect = props.connection.dialect || ''
-  return { mysql: 'MY', postgresql: 'PG', sqlite: 'SL', mssql: 'MS' }[dialect] || dialect.slice(0, 2).toUpperCase()
+  return { mysql: 'MY', mssql: 'MS' }[dialect] || dialect.slice(0, 2).toUpperCase()
 })
 const meta = computed(() => {
   const item = props.connection
-  if (item.dialect === 'sqlite') return `SQLite · ${item.path || ''}`
   const address = [item.host, item.port].filter(Boolean).join(':')
   return [item.dialect, address, item.database].filter(Boolean).join(' · ')
 })

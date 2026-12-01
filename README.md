@@ -2,7 +2,7 @@
 
 # A locally operated SQL development agent
 
-![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
+![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
 
 **[Quick start](#quick-start)** · **[Model endpoints](#model-endpoints-url-protocol-and-templates)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[Web interface](#web-interface)** · **[FAQ](#faq)**
 
@@ -42,7 +42,7 @@ General-purpose assistants fail on data tasks in three recurring ways: they re-e
 
 **Do not use it when:** no SQL database is available, or only a single ad-hoc query is required.
 
-**Supported:** MySQL, PostgreSQL and SQLite through the corresponding SQLAlchemy dialects and drivers; any Chat Completions-compatible model endpoint. Ready-made templates are given for OpenAI, DeepSeek, Kimi, Doubao, MiniMax, Qwen, GLM, Hunyuan and Xiaomi MiMo; self-hosted gateways work too.
+**Supported:** MySQL through the corresponding SQLAlchemy dialect and driver; any Chat Completions-compatible model endpoint. Ready-made templates are given for OpenAI, DeepSeek, Kimi, Doubao, MiniMax, Qwen, GLM, Hunyuan and Xiaomi MiMo; self-hosted gateways work too.
 
 ## Quick start
 
@@ -51,7 +51,7 @@ General-purpose assistants fail on data tasks in three recurring ways: they re-e
 | Need | Requirement | Notes |
 | --- | --- | --- |
 | Python | 3.11 or newer | Check with `python --version`; older versions cannot install the package |
-| A database | MySQL, PostgreSQL or SQLite | Prepare a **read-only account** on an existing database; otherwise start with a SQLite file to get the flow working |
+| A database | MySQL | Prepare a **read-only account** on an existing database |
 | A model API key | Chat Completions-compatible vendor | See step 3. DeepSeek is the least effort: a few dollars of credit is enough |
 
 You also need network access to the model endpoint and the database. Everything else — sessions, versions, memory — stays in a local directory.
@@ -72,7 +72,7 @@ Create a virtual environment and install (pick one; **if uv is not installed, us
 uv venv
 .venv\Scripts\activate              # Windows PowerShell / CMD
 source .venv/bin/activate           # macOS / Linux
-uv pip install -e ".[mysql]"        # ".[postgresql]" for PostgreSQL; uv pip install -e . for SQLite only
+uv pip install -e ".[mysql]"
 
 # Option B: the standard library venv
 python -m venv .venv
@@ -81,7 +81,7 @@ source .venv/bin/activate           # macOS / Linux
 pip install -e ".[mysql]"
 ```
 
-The extra in brackets is the database driver: MySQL needs `pymysql`, PostgreSQL needs `psycopg2`, SQLite is built into Python and needs neither.
+The extra in brackets is the database driver: MySQL needs `pymysql`.
 
 **Confirm it worked:**
 
@@ -94,7 +94,7 @@ coder --version        # prints sql-coder-cli 0.2.0
 
 ### Step 2: prepare a read-only database account
 
-Write down five values for step 5: **host, port, database name, account and password**. Ports vary — MySQL defaults to 3306, PostgreSQL to 5432, and cloud instances are often remapped.
+Write down five values for step 5: **host, port, database name, account and password**. The port defaults to 3306 and cloud instances are often remapped.
 
 Create a dedicated read-only account rather than using root. MySQL:
 
@@ -103,28 +103,11 @@ CREATE USER 'coder_reader'@'%' IDENTIFIED BY 'replace-with-your-password';
 GRANT SELECT ON sales.* TO 'coder_reader'@'%';
 ```
 
-PostgreSQL:
-
-```sql
-CREATE USER coder_reader WITH PASSWORD 'replace-with-your-password';
-GRANT CONNECT ON DATABASE sales TO coder_reader;
-GRANT USAGE ON SCHEMA public TO coder_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO coder_reader;
-```
-
-**If the database is SQLite (no server):** no account is needed — just a `.sqlite` file containing tables. Create a demo one:
-
-```bash
-python -c "import sqlite3;db=sqlite3.connect('demo.sqlite');db.execute('create table customers(id integer primary key, name text)');db.execute('create table orders(id integer primary key, customer_id integer, amount numeric, status text, created_at text)');db.executemany('insert into customers(name) values(?)',[('Acme',),('Globex',)]);db.executemany('insert into orders(customer_id,amount,status,created_at) values(?,?,?,?)',[(1,120,'paid','2026-01-05'),(2,80,'new','2026-01-06')]);db.commit()"
-```
-
-It writes `demo.sqlite` in the current directory (two tables, two rows). Step 4 still copies the same `runtime.example.yaml`; in step 5 replace the `database` block with section 1.2 and point `path` at that file.
 
 **Confirm it worked:** the account can connect and list tables.
 
 ```bash
 mysql -h 127.0.0.1 -P 3306 -u coder_reader -p sales -e "show tables;"
-psql "host=localhost port=5432 dbname=sales user=coder_reader" -c "\dt"
 ```
 
 ### Step 3: obtain a model API key
@@ -146,10 +129,10 @@ cp examples/runtime.example.yaml coder.yaml
 ```
 
 - **Where:** the repository root, next to the README, is fine. The file name is free-form — point at it with `--config`; these docs use `coder.yaml` so the commands can be copied verbatim.
-- **One template only:** `examples/runtime.example.yaml` holds the whole configuration (comments in English) — MySQL + DeepSeek by default, with PostgreSQL / SQLite / several-database layouts in sections 1.1-1.3 and nine model vendors plus self-hosted gateways in sections 2.1-2.10, all inside the same file. Those alternative blocks are commented out: delete the corresponding main block, then uncomment.
+- **One template only:** `examples/runtime.example.yaml` holds the whole configuration (comments in English) — MySQL + DeepSeek by default, with a several-database layout in section 1.1 and nine model vendors plus self-hosted gateways in sections 2.1-2.10, all inside the same file. Those alternative blocks are commented out: delete the corresponding main block, then uncomment.
 - **Eight values to change:** marked `[REQUIRED]` in the template (database id `source_id`, host, port, database name, account, password, and the model `model`/`api_key`). `provider` names the vendor and the address follows from it; `base_url` is only needed for a custom gateway.
 - **Credentials are plaintext:** the password and API key sit directly in `coder.yaml`, which `.gitignore` excludes. To share one file, switch `password:`/`api_key:` to `password_env:`/`api_key_env:` and export the variables.
-- **Path rule (the usual trap):** relative paths inside the file (`runtime.workspace`, a SQLite `path`) resolve against **the configuration file's directory**; command-line arguments (`--output`, `--semantic`, `--input`) resolve against **your current directory**. The template writes `./content`, which lands on `<repo>/content` once copied to the root.
+- **Path rule (the usual trap):** relative paths inside the file (`runtime.workspace`) resolve against **the configuration file's directory**; command-line arguments (`--output`, `--semantic`, `--input`) resolve against **your current directory**. The template writes `./content`, which lands on `<repo>/content` once copied to the root.
 - **A `--request` JSON follows a third rule:** its `semantic_file` and `sql_file` resolve against `runtime.workspace`, not the current directory.
 
 **Shell syntax (Windows users):** the commands below use bash. In PowerShell, line continuation is a backtick (`` ` ``), not `\`; `cp` becomes `Copy-Item`; and `<...>` placeholders must be replaced before pasting — angle brackets are reserved characters in PowerShell.
@@ -163,19 +146,17 @@ Open `coder.yaml`; every line carries a comment. The essentials:
 | Field | Meaning | How to fill |
 | --- | --- | --- |
 | `source_id` | Name of this database inside the project | Your choice, e.g. `sales-mysql`. Written into the semantic file; renaming requires a new scan |
-| `dialect` | Database type | `mysql` / `postgresql` / `sqlite` |
-| `driver` | Driver | Must match the dialect: `pymysql` / `psycopg2` / `sqlite3` |
+| `dialect` | Database type | `mysql` |
+| `driver` | Driver | `pymysql` |
 | `host` | Database host | `127.0.0.1` for local; the console address for a cloud instance |
-| `port` | Port | MySQL `3306`, PostgreSQL `5432`; use the real value |
-| `database` | Database name | MySQL: the database/schema name; PostgreSQL: the **database** name (schemas go in `schemas`); SQLite: omit |
+| `port` | Port | `3306`; use the real value |
+| `database` | Database name | The database/schema name |
 | `username` | Account | The read-only account from step 2 |
 | `password` | Account password | Write the password itself. `password_env: VAR_NAME` or `password_file: ./db.pwd` also work (pick exactly one) |
 | `charset` | Character set (MySQL) | `utf8mb4` for Chinese content |
-| `schemas` | Schemas to scan (PostgreSQL) | e.g. `[public]` or `[public, mart]` |
 | `connect_timeout_seconds` | Connection timeout | Default 10; 30 for public networks |
 | `statement_timeout_seconds` | Per-statement limit | Default 30; raise it for large scans |
 
-SQLite needs no host/port/username; it uses `path: ./demo.sqlite` instead, resolved against the configuration file.
 
 **`llm` section (required — the model endpoint)**
 
@@ -350,10 +331,10 @@ Read the error class first: `ContractError` is a configuration mistake, `ModelEr
 | HTTP 401 / `Authentication failed` | Wrong or truncated key, stray spaces, or a key paired with another vendor's address | Re-copy the key; MiMo pay-as-you-go keys (`sk-`) and Token Plan keys (`tp-`) must match their own address |
 | `Configured LLM request failed: Connection error` | Network blocked, proxy, unreachable host | Test the same address with curl; configure a proxy if required |
 | `Configured LLM request deadline exceeded` | The model is slower than `timeout_seconds` | Raise `timeout_seconds` (300 for models that reason by default) |
-| `ModuleNotFoundError: No module named 'pymysql'` (or `psycopg2`) | Wrong extra at install time | Reinstall with `pip install -e ".[mysql]"` or `pip install -e ".[postgresql]"` |
+| `ModuleNotFoundError: No module named 'pymysql'` | Wrong extra at install time | Reinstall with `pip install -e ".[mysql]"` |
 | `Access denied for user` | Wrong credentials, or the account may not connect from your IP | Check the account; in MySQL `'user'@'%'` and `'user'@'localhost'` are different grants |
 | `Unknown database 'xxx'` | Wrong or missing database name | Use the output of `show databases;` |
-| Scan succeeds but `tables` is 0 (or `semantic_model.tables` is empty) | No `SELECT` privilege, or the wrong schema | Grant SELECT; for PostgreSQL set `schemas` |
+| Scan succeeds but `tables` is 0 (or `semantic_model.tables` is empty) | No `SELECT` privilege, or the wrong schema | Grant SELECT on the schema you scan |
 | `Choose a database` | Several databases configured, none selected | Add `--database <key>`, i.e. the key under `databases` / its `source_id` (e.g. `dw`), not the `database` field |
 | `Database key must equal its source_id` | Key under `databases` differs from `source_id` | Make them identical |
 | `Unknown database ... known=[...]` | The semantic file's `source_id` is not a configured database (renamed without rescanning, or the wrong file) | Rescan, or point `--semantic` at the right file |
@@ -444,16 +425,15 @@ databases:
     database: sales
     username: coder_reader
     password: sales-password
-  dw:
-    source_id: dw               # must equal the key
-    dialect: postgresql
-    driver: psycopg2
+  reporting:
+    source_id: reporting        # must equal the key
+    dialect: mysql
+    driver: pymysql
     host: 10.0.0.12
-    port: 5432
-    database: warehouse
+    port: 3306
+    database: reporting
     username: coder_reader
-    password: dw-password
-    schemas: [public, mart]
+    password: reporting-password
 ```
 
 Four rules:

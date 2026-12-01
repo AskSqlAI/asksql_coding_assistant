@@ -532,7 +532,6 @@
   "settings_database": "Database",
   "settings_username": "User",
   "settings_password": "Password",
-  "settings_path": "File path",
   "settings_generate": "Generate semantic file",
   "settings_regenerate": "Regenerate",
   "settings_preview": "Preview",

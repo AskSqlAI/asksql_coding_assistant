@@ -2,7 +2,7 @@
 
 # 本地运行的 SQL 开发智能体
 
-![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
+![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
 
 **[快速开始](#快速开始)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[Web 界面](#web-界面)** · **[常见问题](#常见问题)**
 
@@ -42,7 +42,7 @@ English version: [README.md](README.md)
 
 **不适用：** 无可用 SQL 数据库的场景；仅需一次性临时查询的场景。
 
-**支持范围：** MySQL、PostgreSQL and SQLite；模型侧为任意兼容 Chat Completions 的端点，已给出 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元与小米 MiMo 的填写范本，自建网关同样可用。
+**支持范围：** MySQL；模型侧为任意兼容 Chat Completions 的端点，已给出 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元与小米 MiMo 的填写范本，自建网关同样可用。
 
 ## 快速开始
 
@@ -51,7 +51,7 @@ English version: [README.md](README.md)
 | 需要           | 要求                         | 说明                                          |
 | ------------ | -------------------------- | ------------------------------------------- |
 | Python       | 3.11 或更高                   | `python --version` 查看。低版本装不上本项目             |
-| 一个数据库        | MySQL / PostgreSQL 任一      | 已有数据库就准备一个**只读账号**；暂时没有，可用一个 SQLite 文件先试通流程 |
+| 一个数据库        | MySQL                      | 已有数据库就准备一个**只读账号** |
 | 一个模型 API Key | 兼容 OpenAI Chat Completions | 见第 3 步。最省事的是 DeepSeek，充几块钱即可开始              |
 
 另需能访问模型端点与数据库的网络。其余数据（会话、版本、记忆）全部落在本地目录，不上传。
@@ -72,7 +72,7 @@ cd sql-coder-cli
 uv venv
 .venv\Scripts\activate              # Windows PowerShell / CMD
 source .venv/bin/activate           # macOS / Linux
-uv pip install -e ".[mysql]"        # PostgreSQL 用 ".[postgresql]"；只用 SQLite 用 uv pip install -e .
+uv pip install -e ".[mysql]"
 
 # 方式 B：使用 Python 自带 venv
 python -m venv .venv
@@ -81,7 +81,7 @@ source .venv/bin/activate           # macOS / Linux
 pip install -e ".[mysql]"
 ```
 
-括号里的 `mysql` / `postgresql` 是数据库驱动，装错会影响连接：MySQL 用 `pymysql`，PostgreSQL 用 `psycopg2`，SQLite 是 Python 内置的，不需要附加依赖。
+括号里的 `mysql` 是数据库驱动，装错会影响连接：MySQL 用 `pymysql`。
 
 **怎么确认这步成功了：**
 
@@ -94,7 +94,7 @@ coder --version        # 输出 sql-coder-cli 0.2.0
 
 ### 第 2 步：准备数据库只读账号
 
-把下面五个值记在一边，第 5 步要用：**地址、端口、库名、账号与密码**。端口以实际为准（MySQL 默认 3306，PostgreSQL 默认 5432，云上常被改）。
+把下面五个值记在一边，第 5 步要用：**地址、端口、库名、账号与密码**。端口以实际为准（默认 3306，云上常被改）。
 
 建议单独建一个只读账号，而不是用 root。MySQL：
 
@@ -103,28 +103,11 @@ CREATE USER 'coder_reader'@'%' IDENTIFIED BY '换成你的密码';
 GRANT SELECT ON sales.* TO 'coder_reader'@'%';
 ```
 
-PostgreSQL：
-
-```sql
-CREATE USER coder_reader WITH PASSWORD '换成你的密码';
-GRANT CONNECT ON DATABASE sales TO coder_reader;
-GRANT USAGE ON SCHEMA public TO coder_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO coder_reader;
-```
-
-**如果用的是 SQLite（没有数据库服务器）：** 不用建账号，只要有一个带表的 `.sqlite` 文件。先造一个演示库：
-
-```bash
-python -c "import sqlite3;db=sqlite3.connect('demo.sqlite');db.execute('create table customers(id integer primary key, name text)');db.execute('create table orders(id integer primary key, customer_id integer, amount numeric, status text, created_at text)');db.executemany('insert into customers(name) values(?)',[('甲公司',),('乙公司',)]);db.executemany('insert into orders(customer_id,amount,status,created_at) values(?,?,?,?)',[(1,120,'paid','2026-01-05'),(2,80,'new','2026-01-06')]);db.commit()"
-```
-
-它会在当前目录生成 `demo.sqlite`（两张表、两行数据）。第 4 步仍复制同一份 `runtime.example.yaml`，第 5 步按文件里第 1 节「1.2 SQLite」把 `database` 段换成 SQLite 写法并把 `path` 指向它即可。
 
 **怎么确认这步成功了：** 用这个账号能连上并看到表。
 
 ```bash
 mysql -h 127.0.0.1 -P 3306 -u coder_reader -p sales -e "show tables;"
-psql "host=localhost port=5432 dbname=sales user=coder_reader" -c "\dt"
 ```
 
 ### 第 3 步：拿到模型 API Key
@@ -146,7 +129,7 @@ cp examples/runtime.example.yaml coder.yaml
 ```
 
 - **放哪：** 放仓库根目录（与 README 同级）即可。文件名随意——`coder.yaml`、`runtime.private.yaml` 都在 `.gitignore` 里，不会被提交；命令里用 `--config` 指过去。本文统一用 `coder.yaml`，照抄命令即可。
-- **只有一份模板：** `examples/runtime.example.yaml` 装下了全部配置——主流程用 MySQL + DeepSeek，换 PostgreSQL / SQLite / 多库见第 1 节的 1.1\~1.3，换模型厂商（9 家 + 自建网关）见第 2 节的 2.1\~2.10。这些备用段落默认是注释状态，用哪段就把主流程里对应的段删掉再取消注释。
+- **只有一份模板：** `examples/runtime.example.yaml` 装下了全部配置——主流程用 MySQL + DeepSeek，多库布局见第 1 节的 1.1，换模型厂商（9 家 + 自建网关）见第 2 节的 2.1\~2.10。这些备用段落默认是注释状态，用哪段就把主流程里对应的段删掉再取消注释。
 - **要改的只有 8 处：** 模板里用 `[REQUIRED]` 标出（库的标识 `source_id`、地址、端口、库名、账号、密码，以及模型的 `model`、`api_key`）。模型的 `provider` 一填，地址就跟着定了，`base_url` 只有自建网关才需要。
 - **密码与密钥是明文：** 直接写在 `coder.yaml` 里，该文件已在 `.gitignore` 中，不会被提交。若你更习惯环境变量，可把 `password:`/`api_key:` 换成 `password_env:`/`api_key_env:` 再导出变量。
 - **路径规则：** 配置文件里的相对路径（如 `runtime.workspace`）按**配置文件所在目录**解析；命令行参数（`--output`、`--semantic`、`--input`）按**你执行命令时所在目录**解析。模板写的是 `./content`，复制到根目录后正好是 `<仓库根>/content`。
@@ -163,19 +146,17 @@ cp examples/runtime.example.yaml coder.yaml
 | 字段                          | 含义                      | 怎么填                                                                            |
 | --------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
 | `source_id`                 | 这个库在本项目中的名字             | 自取，如 `sales-mysql`。会写进语义文件；改名后要重新 scan                                         |
-| `dialect`                   | 数据库类型                   | `mysql` / `postgresql` / `sqlite`                                              |
-| `driver`                    | 驱动                      | 必须与 dialect 配套：`pymysql` / `psycopg2` / `sqlite3`                              |
+| `dialect`                   | 数据库类型                   | `mysql`                                                                 |
+| `driver`                    | 驱动                      | `pymysql`                                                               |
 | `host`                      | 数据库地址                   | 本机 `127.0.0.1`；云数据库填控制台给的地址                                                    |
-| `port`                      | 端口                      | MySQL `3306`，PostgreSQL `5432`；以实际为准                                           |
-| `database`                  | 库名                      | MySQL：填数据库/schema 名；PostgreSQL：填**数据库名**（schema 另外用 `schemas` 指定）；SQLite 不填这一项 |
+| `port`                      | 端口                      | `3306`；以实际为准                                                          |
+| `database`                  | 库名                      | 填数据库/schema 名                                                                |
 | `username`                  | 账号                      | 第 2 步建的只读账号                                                                    |
 | `password`                  | 密码                      | 直接填这个账号的密码。也支持改用 `password_env: 变量名` 或 `password_file: ./db.pwd`（三选一，不要同时写）    |
 | `charset`                   | 字符集（MySQL）              | 中文库用 `utf8mb4`                                                                 |
-| `schemas`                   | 要扫描的 schema（PostgreSQL） | 如 `[public]` 或 `[public, mart]`                                                |
 | `connect_timeout_seconds`   | 建连超时                    | 默认 10；跨公网可给 30                                                                 |
 | `statement_timeout_seconds` | 单条查询时限                  | 默认 30；大库扫描可调大                                                                  |
 
-SQLite 不用 host/port/username，改填 `path: ./demo.sqlite`（相对配置文件所在目录）。
 
 **llm 段（必填，指模型端点）**
 
@@ -344,10 +325,10 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 | HTTP 401 / `Authentication failed`                             | Key 错、复制不全、带了空格，或 Key 与服务地址不配套                                                                                        | 重新复制；小米按量付费 Key（`sk-`）与 Token Plan Key（`tp-`）必须与各自地址成套                               |
 | `Configured LLM request failed: Connection error`              | 网络不通、代理拦截、地址不可达                                                                                                       | 先用 curl 测同一个地址；公司网络需配代理                                                              |
 | `Configured LLM request deadline exceeded`                     | 模型响应慢于 `timeout_seconds`                                                                                              | 调大 `timeout_seconds`（默认带思考的模型给 300）                                                  |
-| `ModuleNotFoundError: No module named 'pymysql'`（或 `psycopg2`） | 装机时 extras 装错                                                                                                         | 重装：`pip install -e ".[mysql]"` 或 `pip install -e ".[postgresql]"`                    |
+| `ModuleNotFoundError: No module named 'pymysql'` | 装机时 extras 装错                                                                                                         | 重装：`pip install -e ".[mysql]"`                                                       |
 | `Access denied for user`                                       | 账号密码错，或该账号没有从你的 IP 登录的权限                                                                                              | 核对账号；MySQL 注意 `'user'@'%'` 与 `'user'@'localhost'` 是不同授权                              |
 | `Unknown database 'xxx'`                                       | 库名写错或不存在                                                                                                              | 以 `show databases;` 的结果为准                                                            |
-| scan 成功但 `tables` 为 0（或语义文件 `semantic_model.tables` 为空）        | 账号没有 SELECT 权限，或扫错了 schema                                                                                            | 补授权；PostgreSQL 用 `schemas` 指定 schema                                                 |
+| scan 成功但 `tables` 为 0（或语义文件 `semantic_model.tables` 为空）        | 账号没有 SELECT 权限，或扫错了 schema                                                                                            | 补授权，并确认扫的是对的 schema                                                              |
 | `Choose a database`                                            | 配了多个库，但 scan 没指定                                                                                                      | 加 `--database <键名>`，键名是 `databases` 下的键、也就是 `source_id`（如 `dw`），不是 `database` 字段里的库名 |
 | `Database key must equal its source_id`                        | 多库时 `databases` 的键名与内部 `source_id` 不一致                                                                                | 改成完全一致                                                                               |
 | `Unknown database ... known=[...]`                             | 语义文件的 `source_id` 与配置里的库名对不上（改名后没重新 scan，或拿错文件）                                                                       | 重新 scan，或 `--semantic` 指向对应库的文件                                                      |
@@ -442,16 +423,15 @@ databases:
     database: sales
     username: coder_reader
     password: sales-password
-  dw:
-    source_id: dw               # 必须与键名相同
-    dialect: postgresql
-    driver: psycopg2
+  reporting:
+    source_id: reporting        # 必须与键名相同
+    dialect: mysql
+    driver: pymysql
     host: 10.0.0.12
-    port: 5432
-    database: warehouse
+    port: 3306
+    database: reporting
     username: coder_reader
-    password: dw-password
-    schemas: [public, mart]
+    password: reporting-password
 ```
 
 四条规则：

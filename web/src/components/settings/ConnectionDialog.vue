@@ -14,34 +14,26 @@
             :class="{ on: form.dialect === option }" @click="chooseDialect(option)">{{ option }}</button>
         </div>
       </label>
-      <template v-if="form.dialect === 'sqlite'">
-        <label>
-          <span>{{ t('settings_path') }}</span>
-          <NInput v-model:value="form.path" />
-        </label>
-      </template>
-      <template v-else>
-        <label class="pair">
-          <span>{{ t('settings_host') }}</span>
-          <div class="inline">
-            <NInput v-model:value="form.host" />
-            <NInput v-model:value="form.port" class="port" />
-          </div>
-        </label>
-        <label>
-          <span>{{ t('settings_database') }}</span>
-          <NInput v-model:value="form.database" />
-        </label>
-        <label>
-          <span>{{ t('settings_username') }}</span>
-          <NInput v-model:value="form.username" />
-        </label>
-        <label>
-          <span>{{ t('settings_password') }}</span>
-          <NInput v-model:value="form.password" type="password" show-password-on="click"
-            :placeholder="editing && connection?.has_password ? '••••••' : ''" />
-        </label>
-      </template>
+      <label class="pair">
+        <span>{{ t('settings_host') }}</span>
+        <div class="inline">
+          <NInput v-model:value="form.host" />
+          <NInput v-model:value="form.port" class="port" />
+        </div>
+      </label>
+      <label>
+        <span>{{ t('settings_database') }}</span>
+        <NInput v-model:value="form.database" />
+      </label>
+      <label>
+        <span>{{ t('settings_username') }}</span>
+        <NInput v-model:value="form.username" />
+      </label>
+      <label>
+        <span>{{ t('settings_password') }}</span>
+        <NInput v-model:value="form.password" type="password" show-password-on="click"
+          :placeholder="editing && connection?.has_password ? '••••••' : ''" />
+      </label>
     </div>
     <div v-if="progressText" class="progress-row">
       <span class="progress-text">{{ progressText }}</span>
@@ -74,7 +66,7 @@ const props = defineProps({
 const emit = defineEmits(['update:show', 'saved'])
 
 const { t } = useI18n()
-const DIALECTS = ['mysql', 'postgresql', 'sqlite']
+const DIALECTS = ['mysql']
 const saving = ref(false)
 const testing = ref(false)
 const progressText = ref('')
@@ -84,7 +76,7 @@ const errorVisible = ref(false)
 const errorInfo = reactive({ code: '', message: '' })
 
 const form = reactive({ source_id: '', dialect: 'mysql', host: '', port: '', database: '',
-  username: '', password: '', path: '' })
+  username: '', password: '' })
 const editing = computed(() => Boolean(props.connection?.source_id))
 
 watch(() => props.show, (visible) => {
@@ -97,26 +89,23 @@ watch(() => props.show, (visible) => {
     port: props.connection?.port ? String(props.connection.port) : '',
     database: props.connection?.database || '',
     username: props.connection?.username || '',
-    password: '',
-    path: props.connection?.path || ''
+    password: ''
   })
 })
 
 const chooseDialect = (value) => {
   form.dialect = value
-  if (value === 'mysql' && !form.port) form.port = '3306'
-  if (value === 'postgresql' && !form.port) form.port = '5432'
+  if (!form.port) form.port = '3306'
 }
 
 const payload = () => ({
   source_id: form.source_id.trim(),
   dialect: form.dialect,
-  host: form.dialect === 'sqlite' ? null : form.host.trim() || null,
-  port: form.dialect === 'sqlite' ? null : (form.port || null),
-  database: form.dialect === 'sqlite' ? null : form.database.trim() || null,
-  username: form.dialect === 'sqlite' ? null : form.username.trim() || null,
-  password: form.password === '' ? null : form.password,
-  path: form.dialect === 'sqlite' ? form.path.trim() || null : null
+  host: form.host.trim() || null,
+  port: form.port || null,
+  database: form.database.trim() || null,
+  username: form.username.trim() || null,
+  password: form.password === '' ? null : form.password
 })
 
 // The semantic file is a prerequisite for creating a workspace, so saving the connection writes
@@ -125,7 +114,7 @@ const payload = () => ({
 const needsScan = computed(() => {
   if (!editing.value) return true
   if (!props.connection?.semantic?.exists) return true
-  const fields = ('dialect host port database path username').split(' ')
+  const fields = ('dialect host port database username').split(' ')
   return fields.some((field) => String(props.connection?.[field] ?? '') !== String(form[field] ?? ''))
 })
 
