@@ -288,10 +288,25 @@ class CoderApplication:
             messages={}
             turn = None
             repository=SessionRepository(self.workspace,session["id"],run_id)
+            async def publish(kind,payload):
+                # A step the page should show without it being a planner tool call. Written and
+                # pushed like any other event, but never fed back into the daily summary.
+                event=self.workspace.event(run_id,kind,payload)
+                if self.event_sink:
+                    result=self.event_sink(event)
+                    if hasattr(result,"__await__"):
+                        await result
+
             async def emit(kind,payload):
                 event=self.workspace.event(run_id,kind,payload)
                 if self.memory.daily_event(event):
-                    await asyncio.to_thread(self.memory.record_event,event,lambda: model)
+                    # The daily summary is a model call in the middle of the run; the page gets a
+                    # tool name for it so a long pause reads as "writing memory", not as a stall.
+                    await publish("tool.started",{"tool_name":"memory_daily"})
+                    try:
+                        await asyncio.to_thread(self.memory.record_event,event,lambda: model)
+                    finally:
+                        await publish("tool.finished",{"tool_name":"memory_daily"})
                 if kind=="message.start":
                     messages[payload["message_id"]]={"role":"assistant","content":""}
                 elif kind=="message.delta":

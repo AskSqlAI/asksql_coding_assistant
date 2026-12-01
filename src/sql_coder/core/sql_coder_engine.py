@@ -1013,7 +1013,10 @@ class CoderPlanner:
                    "Recent context contains earlier user submissions and compact business-event references. "
                    "current_sql and approved_or_draft_plan are the actual current artifacts.")
         if self.context.memory_enabled:
-            system += DISTILL_MEMORY
+            # The definitions are read back by the person, so they follow the requested language
+            # rather than whatever language the surrounding payload happens to use.
+            system += DISTILL_MEMORY + f"\nWrite every definition and constraint in {language_name}."
+
             if self.context.resume_from_hook:
                 system += RESUME_MEMORY
         system += (

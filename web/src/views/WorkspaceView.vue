@@ -21,8 +21,9 @@
 
     <div v-if="current" ref="workspaceRef" class="workspace" :style="{ '--sql-width': `${sqlWidth}%` }">
       <section class="sql-pane">
-        <div class="section-title">{{ $t('coder_page_current_sql') }} <span>SQL v{{ current.sql_version }} · {{ verificationLabel }}</span></div>
+        <div class="section-title">{{ $t('coder_page_current_sql') }} <span>SQL v{{ current.sql_version }}</span></div>
 
+        <!-- Show diff 入口暂不展示，保留实现以便回滚：
         <div v-if="review.active" class="review-bar">
           <span class="rb-count">{{ review.changeActive
             ? $t('coder_review_bar_change', { n: reviewPending })
@@ -40,6 +41,8 @@
             {{ review.detailOpen ? $t('coder_review_hide') : $t('coder_review_show') }}
           </button>
         </div>
+
+        -->
 
         <div class="sql-tools">
           <button :disabled="!editorSql" @click="copySql">{{ $t('coder_page_copy_sql') }}</button>

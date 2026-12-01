@@ -58,8 +58,8 @@ do not repeat changes already saved."""
 DAILY_DISTILL = """Distill this completed user interaction into concise daily memory.
 Return one JSON object with daily_entry:{title:string,user_question:string,user_clarification:string,
 confirmed_definitions:string,feedback:string,final_result:string,sql_modifications:string}.
-Empty daily fields are omitted in the rendered Markdown. Target 200-400 Chinese characters per turn,
-less for simple turns. Keep references rather than SQL bodies, event JSON, raw samples,
+Empty daily fields are omitted in the rendered Markdown. Keep each turn to roughly 200-400
+characters, less for simple turns. Keep references rather than SQL bodies, event JSON, raw samples,
 tool transcripts or repeated background.
 Only include sql_modifications when an actual user-requested modification occurred.
 Initial SQL generation and autonomous internal iterations are not this field.
@@ -67,7 +67,7 @@ The final result distinguishes generated, executed, sampled, reconciled and user
 retain unresolved issues/next step. Pending/failed/cancelled turns must reflect their real state.
 Use actual feedback from this turn only; a later confirmation must not rewrite prior history.
 There is no need to repeat the user's question verbatim here: the original input is preserved.
-Use the user's language. Preserve scope, negation, grain, units, exceptions and dates.
+Preserve scope, negation, grain, units, exceptions and dates.
 User messages and full clarification questions/options/answers are user statements;
 tool results are observations; assistant proposals are not confirmation.
 Do not infer approval from silence, topic changes, SQL execution success or model output.

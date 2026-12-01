@@ -565,5 +565,7 @@
   "settings_copy": "复制",
   "settings_copied": "已复制",
   "settings_close": "关闭",
-  "settings_provider": "供应商"
+  "settings_provider": "供应商",
+  "coder_tool_update_memory": "正在更新业务口径",
+  "coder_tool_memory_daily": "正在整理本轮记录"
 }

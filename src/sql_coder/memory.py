@@ -6,6 +6,40 @@ import yaml
 from .store import now, identity, dumps, SessionRepository
 from .errors import ContractError
 from .memory_content import PREPARE, RECENT_TURNS, DAILY_DISTILL
+from .i18n import i18n
+
+# Memory files are read by the person who selected the language, so the summaries and labels
+# follow that choice instead of the language the model happens to answer in. English is the default.
+MEMORY_TEXT = {
+    "english": {
+        "sep": ": ",
+        "clarify": "Clarification {id}: {state}",
+        "clarify_answered": "answered",
+        "clarify_pending": "waiting",
+        "plan": "Plan {ref}: {status}",
+        "plan_pending": "pending review",
+        "sql": "SQL {ref}: saved, not executed or verified",
+        "definitions": "Definitions {batch}: {refs}, {count} item(s)",
+        "updated": "Definition {collection} entry {logical} ({record}, {op}) updated",
+        "labels": {"user_question": "User question", "user_clarification": "Clarification",
+                   "confirmed_definitions": "Confirmed definitions", "feedback": "User feedback",
+                   "final_result": "Result", "sql_modifications": "SQL changes"},
+    },
+    "chinese": {
+        "sep": "：",
+        "clarify": "澄清 {id}：{state}",
+        "clarify_answered": "已回答",
+        "clarify_pending": "待回答",
+        "plan": "计划 {ref}：{status}",
+        "plan_pending": "待审核",
+        "sql": "SQL {ref}：已保存，未执行验证",
+        "definitions": "口径 {batch}：{refs}，共 {count} 项",
+        "updated": "口径已更新 {collection} 条目 {logical}（{record}，{op}）",
+        "labels": {"user_question": "用户问题", "user_clarification": "用户澄清",
+                   "confirmed_definitions": "确认口径", "feedback": "用户反馈",
+                   "final_result": "结果总结", "sql_modifications": "SQL 修改"},
+    },
+}
 from .memory_time import resolve, instant
 
 
@@ -31,6 +65,14 @@ class MemoryCoordinator:
         self.workspace, self.config = workspace, config
         self.enabled = config.data["memory"].get("enabled", True)
         self.timezone = ZoneInfo(config.data["memory"]["timezone"])
+
+    def language(self, session=None):
+        """Session language first (the page selection), then the runtime config; English default."""
+        raw = (session or {}).get("language") or (self.config.data.get("runtime") or {}).get("language") or "english"
+        return i18n.normalize_lang(raw)
+
+    def text(self, lang):
+        return MEMORY_TEXT[i18n.normalize_lang(lang)]
 
     def scope(self, database=None):
         """Scope for one database; without one it stays project-wide (every database).
@@ -121,19 +163,21 @@ class MemoryCoordinator:
         return kind in ("clarification.requested", "clarification.resolved", "memory.updated")
 
     @staticmethod
-    def event_summary(event):
+    def event_summary(event, text=None):
         kind, p = event["type"], event["payload"]
+        text = text or MEMORY_TEXT["english"]
         if kind.startswith("clarification."):
-            line = f"澄清 {p['checkpoint_id']}：" + ("已回答" if kind.endswith("resolved") else "待回答")
+            state = text["clarify_answered"] if kind.endswith("resolved") else text["clarify_pending"]
+            line = text["clarify"].format(id=p["checkpoint_id"], state=state)
         elif kind.startswith("plan."):
-            line = f"计划 {p['plan_ref']}：{p.get('status', '待审核')}"
+            line = text["plan"].format(ref=p["plan_ref"], status=p.get("status", text["plan_pending"]))
         elif kind == "work_record.committed":
-            line = f"SQL {p['revision']['reference_id']}：已保存，未执行验证"
+            line = text["sql"].format(ref=p["revision"]["reference_id"])
         else:
             refs = [r["record_id"] for r in p["items"][:2]]
-            line = f"口径 {p['batch_ref']}：{', '.join(refs)}，共 {len(p['items'])} 项"
+            line = text["definitions"].format(batch=p["batch_ref"], refs=", ".join(refs), count=len(p["items"]))
         if len(line) > 100:
-            line = f"{kind}：{event['run_id']}:{event['sequence']}"
+            line = f"{kind}{text['sep']}{event['run_id']}:{event['sequence']}"
         return line
 
     def turn_index(self, window, exclude=None, scope=None):
@@ -141,6 +185,7 @@ class MemoryCoordinator:
         turns = [t for t in self.workspace.rows("turn") if t["window_id"] == window and self.visible(t, scope)
                  and not t.get("forgotten") and t["id"] != exclude]
         events = self.workspace.rows("event")
+        text = self.text(self.language())
         result = []
         for turn in sorted(turns, key=lambda t: t["started_at"])[-RECENT_TURNS:]:
             row = {"turn_ref": turn["id"], "submission_ref": turn["submission_key"],
@@ -150,7 +195,7 @@ class MemoryCoordinator:
                 if event["run_id"] not in turn["run_ids"] or not self.logs(event):
                     continue
                 category = ("sql" if event["type"] == "work_record.committed" else event["type"].split(".")[0])
-                latest[category] = self.event_summary(event)
+                latest[category] = self.event_summary(event, text)
             if latest:
                 row["events"] = latest
             result.append(row)
@@ -331,9 +376,13 @@ class MemoryCoordinator:
             row = self.workspace.find("daily_append", key)
             if row and row.get("appended"):
                 return row["path"]
+            # Resolved before the branch: recovery reaches the summary step with the row already
+            # built, and the language must be available on both paths.
+            run = self.workspace.get("run", run_id)
+            session = self.workspace.get("session", run["session_id"])
+            language = self.language(session)
+            text = self.text(language)
             if row is None:
-                run = self.workspace.get("run", run_id)
-                session = self.workspace.get("session", run["session_id"])
                 clock = datetime.fromisoformat(event["time"]).astimezone(self.timezone)
                 row = {"id":key, "run_id":run_id, "window_id":session["window_id"],
                        "day":clock.date().isoformat(), "time":event["time"],
@@ -342,7 +391,8 @@ class MemoryCoordinator:
                 payload = event["payload"]
                 if event["type"] == "memory.updated":
                     row["summary"] = "\n".join(
-                        f"口径已更新 {item['collection']} 条目 {item['logical_id']}（{item['record_id']}，{item['op']}）"
+                        text["updated"].format(collection=item["collection"], logical=item["logical_id"],
+                                               record=item["record_id"], op=item["op"])
                         for item in payload["items"])
                 else:
                     turn = self.workspace.get("turn", run["turn_id"]) if run.get("turn_id") else {}
@@ -361,16 +411,17 @@ class MemoryCoordinator:
                                     "activity":[{"time":event["time"], "type":event["type"], "data":payload}]}
                 self.workspace.put("daily_append",key,row)
             if "summary" not in row:
-                output = model_factory().json(DAILY_DISTILL,row["input"],f"daily.distill {row['id']}")
+                guide = DAILY_DISTILL + f"\nWrite every field in {i18n.language_name(language)}."
+                output = model_factory().json(guide,row["input"],f"daily.distill {row['id']}")
                 entry = output["daily_entry"]
                 if not isinstance(entry, dict) or any(not isinstance(value, str) for value in entry.values()):
                     raise ContractError("Daily entry fields must be text")
                 row["daily_entry"] = entry
-                fields = (("user_question", "用户问题"), ("user_clarification", "用户澄清"),
-                          ("confirmed_definitions", "确认口径"), ("feedback", "用户反馈"),
-                          ("final_result", "结果总结"), ("sql_modifications", "SQL 修改"))
+                fields = ("user_question", "user_clarification", "confirmed_definitions",
+                          "feedback", "final_result", "sql_modifications")
                 lines = [f"**{entry['title']}**", ""] if entry.get("title") else []
-                lines += [f"- {label}：{entry[field]}" for field, label in fields if entry.get(field)]
+                lines += [f"- {text['labels'][field]}{text['sep']}{entry[field]}"
+                          for field in fields if entry.get(field)]
                 row["summary"] = "\n".join(lines)
                 if not row["summary"]:
                     raise ContractError("Daily entry must not be empty")

@@ -565,5 +565,7 @@
   "settings_copy": "Copy",
   "settings_copied": "Copied",
   "settings_close": "Close",
-  "settings_provider": "Provider"
+  "settings_provider": "Provider",
+  "coder_tool_update_memory": "Updating business definitions",
+  "coder_tool_memory_daily": "Writing the session summary"
 }

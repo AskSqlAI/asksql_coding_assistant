@@ -1,6 +1,10 @@
 class I18n:
     def normalize_lang(self, lang='english'):
         return 'chinese' if lang in ('zh','zh-cn','zh_hans','cn','chinese') else 'english'
+    def language_name(self, lang='english'):
+        """Name used inside a prompt: the model must be told which language to write in."""
+        return 'Chinese' if self.normalize_lang(lang) == 'chinese' else 'English'
+
     def t(self, key, lang='english', **kwargs):
         value = self.MESSAGES[self.normalize_lang(lang)].get(key, key)
         return value.format(**kwargs) if kwargs else value
