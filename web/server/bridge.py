@@ -127,12 +127,25 @@ class Bridge:
         return {"llm": view}
 
     def test_llm(self, payload):
+        """Test what the form currently shows, not what the file currently stores.
+
+        The provider decides the address, so a test that copies only model/base_url keeps the
+        stored provider and sends the new model to the old vendor — "I picked OpenAI and the error
+        came from DeepSeek". Mirror update_llm: the chosen provider owns the URL, and a custom one
+        reads the field from the form.
+        """
         document = settings.read_document(self.config_path)
         llm = dict(document.get("llm") or {})
         body = (payload or {}).get("llm") or payload or {}
-        for field in ("base_url", "model"):
-            if body.get(field):
-                llm[field] = body[field]
+        provider = str(body.get("provider") or "").strip()
+        if provider:
+            llm["provider"] = provider
+            if provider != "generic":
+                llm.pop("base_url", None)
+        if body.get("base_url"):
+            llm["base_url"] = body["base_url"]
+        if body.get("model"):
+            llm["model"] = body["model"]
         if body.get("api_key"):
             llm["api_key"] = body["api_key"]
         return settings.test_llm(llm, self.config_path.parent)
