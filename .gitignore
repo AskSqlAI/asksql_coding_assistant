@@ -11,6 +11,7 @@ reports/verification_output/
 build/
 reports/dist/
 runtime.private.yaml
+*.yaml.bak
 
 coder.yaml
 web/node_modules/
