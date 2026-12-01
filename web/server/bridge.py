@@ -135,7 +135,7 @@ class Bridge:
                 llm[field] = body[field]
         if body.get("api_key"):
             llm["api_key"] = body["api_key"]
-        return settings.test_llm(llm)
+        return settings.test_llm(llm, self.config_path.parent)
 
     def _semantic_summary(self, source_id):
         path = self.semantics.get(source_id)

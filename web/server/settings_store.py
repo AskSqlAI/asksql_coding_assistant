@@ -7,13 +7,10 @@ the browser only ever sees `has_password` / `has_key` plus the last four charact
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import yaml
@@ -259,25 +256,31 @@ def test_database(entry, base):
                 pass
 
 
-def test_llm(llm):
-    base_url = str(llm.get("base_url") or "").rstrip("/")
-    model = str(llm.get("model") or "")
-    api_key = str(llm.get("api_key") or "")
-    if not base_url or not model:
-        return {"ok": False, "error_code": "LLM_CONFIG_INCOMPLETE", "message": "缺少接口地址或模型"}
-    started = time.monotonic()
-    body = json.dumps({"model": model, "max_tokens": 1,
-                       "messages": [{"role": "user", "content": "ping"}]}).encode("utf-8")
-    request = urllib.request.Request(base_url + "/chat/completions", data=body, method="POST",
-                                     headers={"Content-Type": "application/json",
-                                              "Authorization": f"Bearer {api_key}"})
+def test_llm(llm, base):
+    """Ping the endpoint through the same client every real call uses.
+
+    Building the client already validates the required `llm` fields and the provider, and the
+    ping therefore carries the vendor-specific parameters (DeepSeek's thinking switch, OpenAI's
+    `developer` role) that a hand-written request would miss.
+    """
+    from sql_coder.config import RuntimeConfig
+    from sql_coder.errors import ContractError, ModelError
+    from sql_coder.model import ModelClient
+
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            response.read()
+        client = ModelClient(RuntimeConfig({"version": 1, "llm": dict(llm)}, base=Path(base)))
+    except ContractError as error:
+        return {"ok": False, "error_code": "LLM_CONFIG_INCOMPLETE", "message": str(error)[:4000]}
+    started = time.monotonic()
+    try:
+        "".join(client.stream("ping", {"ping": True}, tag="test"))
         return {"ok": True, "latency_ms": int((time.monotonic() - started) * 1000)}
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:4000]
-        code = "LLM_AUTH_FAILED" if error.code in (401, 403) else "LLM_REQUEST_FAILED"
-        return {"ok": False, "error_code": code, "message": f"{error.code} {detail}".strip()}
-    except Exception as error:  # noqa: BLE001 — transport failures are the answer here
-        return {"ok": False, "error_code": "LLM_UNREACHABLE", "message": str(error)[:4000]}
+    except ModelError as error:
+        status = getattr(error.__cause__, "status_code", None)
+        if status in (401, 403):
+            code = "LLM_AUTH_FAILED"
+        elif status is None:
+            code = "LLM_UNREACHABLE"
+        else:
+            code = "LLM_REQUEST_FAILED"
+        return {"ok": False, "error_code": code, "message": str(error)[:4000]}
