@@ -1,7 +1,7 @@
 <template>
   <NModal :show="show" preset="card" :title="editing ? t('settings_edit_connection') : t('settings_add_connection')"
     class="conn-dialog" :style="{ width: 'min(560px, 94vw)' }" :bordered="false" :mask-closable="false"
-    @update:show="(value) => emit('update:show', value)">
+    :closable="!saving" @update:show="(value) => emit('update:show', value)">
     <div class="form">
       <label>
         <span>{{ t('settings_source_id') }}</span>
@@ -45,11 +45,12 @@
     </div>
     <template #footer>
       <div class="footer">
-        <NButton text type="primary" :loading="testing" @click="test">{{ t('settings_test') }}</NButton>
-        <span v-if="testResult" class="test-result">{{ testText }}</span>
+        <NButton text type="primary" :loading="testing" :disabled="saving" @click="test">{{ t('settings_test') }}</NButton>
+        <span v-if="saving" class="test-result">{{ progressText }}</span>
+        <span v-else-if="testResult" class="test-result">{{ testText }}</span>
         <span class="spacer"></span>
-        <NButton @click="emit('update:show', false)">{{ t('sql_coder_cancel') }}</NButton>
-        <NButton type="primary" :loading="saving" @click="save">{{ t('settings_save') }}</NButton>
+        <NButton :disabled="saving" @click="emit('update:show', false)">{{ t('sql_coder_cancel') }}</NButton>
+        <NButton type="primary" :loading="saving" @click="save">{{ t('settings_save_generate') }}</NButton>
       </div>
     </template>
     <ErrorDialog v-model:show="errorVisible" :code="errorInfo.code" :message="errorInfo.message" />
@@ -60,7 +61,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { NButton, NInput, NModal, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { request } from '@/api.js'
+import { request, streamRequest } from '@/api.js'
 import ErrorDialog from '@/components/settings/ErrorDialog.vue'
 
 const props = defineProps({
@@ -74,6 +75,7 @@ const message = useMessage()
 const DIALECTS = ['mysql', 'postgresql', 'sqlite']
 const saving = ref(false)
 const testing = ref(false)
+const progressText = ref('')
 const testResult = ref(null)
 const errorVisible = ref(false)
 const errorInfo = reactive({ code: '', message: '' })
@@ -114,6 +116,37 @@ const payload = () => ({
   path: form.dialect === 'sqlite' ? form.path.trim() || null : null
 })
 
+// The semantic file is a prerequisite for creating a workspace, so saving the connection writes
+// it in the same action. A rescan only runs when the answer could change: new connection, missing
+// file, or a field that decides which tables the file describes.
+const needsScan = computed(() => {
+  if (!editing.value) return true
+  if (!props.connection?.semantic?.exists) return true
+  const fields = ('dialect host port database path username').split(' ')
+  return fields.some((field) => String(props.connection?.[field] ?? '') !== String(form[field] ?? ''))
+})
+
+const stepText = (event) => {
+  if (event.step === 'connect') return t('settings_scan_connect')
+  if (event.step === 'tables') return `${t('settings_scan_tables')} · ${event.done}`
+  if (event.step === 'columns') return `${t('settings_scan_columns')} · ${event.done}/${event.total}`
+  return t('settings_scan_write')
+}
+
+const scanSemantic = async (sourceId) => {
+  let failure = ''
+  progressText.value = t('settings_scan_connect')
+  await streamRequest(`/sql_coder/semantic/${encodeURIComponent(sourceId)}/scan`, {}, (event) => {
+    if (event.type === 'scan.step') progressText.value = stepText(event)
+    else if (event.type === 'scan.error') failure = event.message || event.error_code
+  })
+  if (failure) {
+    const error = new Error(failure)
+    error.code = 'SEMANTIC_SCAN_FAILED'
+    throw error
+  }
+}
+
 const testText = computed(() => {
   const result = testResult.value
   return result ? `${t('settings_test_ok')} · ${result.version || ''}`.trim() : ''
@@ -146,11 +179,14 @@ const save = async () => {
     const saved = editing.value
       ? await request.put(`/sql_coder/connections/${encodeURIComponent(props.connection.source_id)}`, body)
       : await request.post('/sql_coder/connections', body)
+    if (needsScan.value) await scanSemantic(saved.source_id)
     emit('saved', saved)
     emit('update:show', false)
   } catch (error) {
-    message.error(error.message)
-  } finally { saving.value = false }
+    errorInfo.code = error.code || ''
+    errorInfo.message = error.message
+    errorVisible.value = true
+  } finally { saving.value = false; progressText.value = '' }
 }
 </script>
 

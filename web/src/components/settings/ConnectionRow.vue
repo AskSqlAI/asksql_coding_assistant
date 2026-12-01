@@ -5,16 +5,8 @@
       <div class="name">{{ connection.source_id }}</div>
       <div class="meta">{{ meta }}</div>
       <div v-if="semantic?.exists" class="semantic">{{ semanticText }}</div>
-      <div v-if="progress.active" class="progress">
-        <span>{{ progress.text }}</span>
-        <span class="bar"><i :style="{ width: progress.percent + '%' }"></i></span>
-      </div>
     </div>
     <div class="acts">
-      <NButton text type="primary" :loading="scanning" @click="scan">
-        {{ semantic?.exists ? t('settings_regenerate') : t('settings_generate') }}
-      </NButton>
-      <NButton text :disabled="!semantic?.exists" @click="preview">{{ t('settings_preview') }}</NButton>
       <NButton text @click="emit('edit', connection)">{{ t('settings_edit') }}</NButton>
       <NPopconfirm @positive-click="remove">
         <template #trigger>
@@ -27,19 +19,16 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed } from 'vue'
 import { NButton, NPopconfirm, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { request, streamRequest } from '@/api.js'
-import { openStructureWindow } from '@/utils/structureWindow.js'
+import { request } from '@/api.js'
 
 const props = defineProps({ connection: { type: Object, required: true } })
 const emit = defineEmits(['edit', 'changed'])
 
 const { t } = useI18n()
 const message = useMessage()
-const scanning = ref(false)
-const progress = reactive({ active: false, text: '', percent: 0 })
 
 const semantic = computed(() => props.connection.semantic || {})
 const mark = computed(() => {
@@ -57,53 +46,6 @@ const generatedAt = computed(() => String(semantic.value.generated_at || '').rep
 // 拼成一行再截断：拆成多个 span 时省略号不会生效，长路径会直接压到操作区下面
 const semanticText = computed(() => [fileName.value, `${semantic.value.tables} ${t('unit_tables')}`, generatedAt.value]
   .filter(Boolean).join(' · '))
-
-const stepText = (event) => {
-  if (event.step === 'connect') return t('settings_scan_connect')
-  if (event.step === 'tables') return `${t('settings_scan_tables')} · ${event.done}`
-  if (event.step === 'columns') return `${t('settings_scan_columns')} · ${event.done}/${event.total}`
-  return t('settings_scan_write')
-}
-const stepPercent = (event) => {
-  if (event.step === 'connect') return 8
-  if (event.step === 'tables') return 36
-  if (event.step === 'columns') return 36 + 54 * (event.total ? event.done / event.total : 1)
-  return 96
-}
-
-const scan = async () => {
-  scanning.value = true
-  progress.active = true
-  progress.percent = 4
-  progress.text = t('settings_scan_connect')
-  let failure = ''
-  try {
-    await streamRequest(`/sql_coder/semantic/${encodeURIComponent(props.connection.source_id)}/scan`, {},
-      (event) => {
-        if (event.type === 'scan.step') {
-          progress.text = stepText(event)
-          progress.percent = stepPercent(event)
-        } else if (event.type === 'scan.error') {
-          failure = event.message || event.error_code
-        } else if (event.type === 'scan.done') {
-          progress.percent = 100
-        }
-      })
-    if (failure) {
-      message.error(failure)
-    } else {
-      emit('changed')
-    }
-  } catch (error) {
-    message.error(error.message)
-  } finally {
-    scanning.value = false
-    progress.active = false
-    progress.percent = 0
-  }
-}
-
-const preview = () => openStructureWindow(props.connection.source_id)
 
 const remove = async () => {
   try {
@@ -130,7 +72,4 @@ const remove = async () => {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .acts { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; font-size: 12px; }
-.progress { display: flex; align-items: center; gap: 8px; padding-top: 7px; font-size: 11.5px; color: #666; }
-.bar { flex: 0 0 220px; height: 4px; border-radius: 3px; background: #eef0f5; overflow: hidden; }
-.bar i { display: block; height: 100%; width: 0; background: #4362e8; transition: width .4s ease; }
 </style>

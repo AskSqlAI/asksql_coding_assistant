@@ -235,8 +235,12 @@ class Bridge:
 
     # ── semantic files ───────────────────────────────────────────────────────
     def semantic_files(self):
-        return [{"source_id": name, **self._semantic_summary(name),
-                 "file": self._rel(path)} for name, path in self.semantics.items()]
+        # `connected` tells the structure window which files it can also preview rows for: a file
+        # left over from an earlier config still answers "what does the model see", but there is
+        # no database behind it to read ten rows from.
+        return [{"source_id": name, **self._semantic_summary(name), "file": self._rel(path),
+                 "connected": name in self.config.databases}
+                for name, path in self.semantics.items()]
 
     def _semantic_model(self, source_id):
         path = self.semantics.get(source_id)

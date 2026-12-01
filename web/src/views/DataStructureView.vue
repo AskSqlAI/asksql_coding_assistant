@@ -5,7 +5,6 @@
       <span class="spacer"></span>
       <NSelect v-model:value="sourceId" :options="fileOptions" size="small" class="picker"
         :placeholder="t('ds_pick_file')" @update:value="loadStructure" />
-      <NButton text type="primary" :loading="scanning" @click="regenerate">{{ t('settings_regenerate') }}</NButton>
     </header>
 
     <div class="body">
@@ -77,9 +76,9 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { NButton, NInput, NSelect, useMessage } from 'naive-ui'
+import { NInput, NSelect, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
-import { request, streamRequest } from '@/api.js'
+import { request } from '@/api.js'
 
 const { t } = useI18n()
 const message = useMessage()
@@ -89,7 +88,6 @@ const tables = ref([])
 const keyword = ref('')
 const selectedName = ref('')
 const loading = ref(false)
-const scanning = ref(false)
 const rows = ref([])
 const rowColumns = ref([])
 const rowsLoading = ref(false)
@@ -144,9 +142,12 @@ const selected = computed(() => tables.value.find((table) => table.name === sele
 const loadFiles = async () => {
   files.value = await request.get('/sql_coder/semantic')
   const wanted = new URLSearchParams(window.location.search).get('source')
+  // A file without a configured connection can still show its fields, but not its rows, so prefer
+  // one that is connected when the window opens without an explicit source.
+  const fallback = files.value.find((item) => item.connected) || files.value[0]
   sourceId.value = (wanted && files.value.some((item) => item.source_id === wanted))
     ? wanted
-    : (files.value[0]?.source_id || '')
+    : (fallback?.source_id || '')
 }
 
 const loadStructure = async () => {
@@ -160,21 +161,6 @@ const loadStructure = async () => {
     message.error(error.message)
     tables.value = []
   } finally { loading.value = false }
-}
-
-const regenerate = async () => {
-  if (!sourceId.value) return
-  scanning.value = true
-  rowsCache.clear()
-  try {
-    await streamRequest(`/sql_coder/semantic/${encodeURIComponent(sourceId.value)}/scan`, {}, (event) => {
-      if (event.type === 'scan.error') message.error(event.message || event.error_code)
-    })
-    await loadFiles()
-    await loadStructure()
-  } catch (error) {
-    message.error(error.message)
-  } finally { scanning.value = false }
 }
 
 onMounted(async () => {
