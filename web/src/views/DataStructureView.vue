@@ -32,40 +32,46 @@
         <template v-if="selected">
           <h2 class="detail-title">{{ selected.name }}</h2>
           <div class="detail-meta">{{ selected.columns.length }} {{ t('ds_columns') }}</div>
-          <table class="cols">
-            <thead>
-              <tr>
-                <th>{{ t('ds_column') }}</th><th>{{ t('ds_type') }}</th>
-                <th v-if="showMeaning">{{ t('ds_meaning') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="column in selected.columns" :key="column.name">
-                <td class="col-name">{{ column.name }}</td>
-                <td class="col-type">{{ column.type }}</td>
-                <td v-if="showMeaning">{{ column.description }}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="data-head">
-            <span class="data-title">{{ t('ds_data_preview') }}</span>
-            <span class="data-count">{{ rows.length }}</span>
-          </div>
-          <div v-if="rowsLoading" class="empty">{{ t('ds_rows_loading') }}</div>
-          <div v-else-if="rowsError" class="empty">{{ rowsError }}</div>
-          <div v-else-if="!rows.length" class="empty">{{ t('ds_rows_empty') }}</div>
-          <div v-else class="table-wrap">
-            <table class="data-rows">
+          <div class="cols-wrap">
+            <table class="cols">
               <thead>
-                <tr><th v-for="column in rowColumns" :key="column">{{ column }}</th></tr>
+                <tr>
+                  <th>{{ t('ds_column') }}</th><th>{{ t('ds_type') }}</th>
+                  <th v-if="showMeaning">{{ t('ds_meaning') }}</th>
+                </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, index) in rows" :key="index">
-                  <td v-for="column in rowColumns" :key="column">{{ display(row[column]) }}</td>
+                <tr v-for="column in selected.columns" :key="column.name">
+                  <td class="col-name">{{ column.name }}</td>
+                  <td class="col-type">{{ column.type }}</td>
+                  <td v-if="showMeaning">{{ column.description }}</td>
                 </tr>
               </tbody>
             </table>
+          </div>
+
+          <div class="data-block">
+            <div class="data-head">
+              <span class="data-title">{{ t('ds_data_preview') }}</span>
+              <span class="data-count">{{ rows.length }}</span>
+            </div>
+            <div class="data-body">
+              <div v-if="rowsLoading" class="empty">{{ t('ds_rows_loading') }}</div>
+              <div v-else-if="rowsError" class="empty">{{ rowsError }}</div>
+              <div v-else-if="!rows.length" class="empty">{{ t('ds_rows_empty') }}</div>
+              <div v-else class="table-wrap">
+                <table class="data-rows">
+                  <thead>
+                    <tr><th v-for="column in rowColumns" :key="column">{{ column }}</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="(row, index) in rows" :key="index">
+                      <td v-for="column in rowColumns" :key="column">{{ display(row[column]) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </template>
         <div v-else class="empty">{{ t('ds_no_table_selected') }}</div>
@@ -192,17 +198,23 @@ onMounted(async () => {
 .row-name { font-size: 12.5px; color: #374151; }
 .row-comment { font-size: 11px; color: #666; padding-top: 2px; }
 .row-count { margin-left: auto; font-size: 11px; color: #9aa3b2; white-space: nowrap; }
-.detail { overflow: auto; }
+.detail { overflow: hidden; }
 .detail-title { margin: 0; font-size: 16px; font-weight: 500; color: #333; }
 .detail-meta { font-size: 11.5px; color: #666; padding: 4px 0 12px; }
+/* The column list takes the leftover height and scrolls on its own, so the sample rows keep a
+   fixed place at the bottom instead of being pushed out of the window by a wide table. */
+.cols-wrap { flex: 1; min-height: 0; overflow: auto; }
 .cols { width: 100%; border-collapse: collapse; font-size: 12px; }
-.cols th { text-align: left; font-weight: 400; color: #666; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid #eceef3; }
+.cols th { text-align: left; font-weight: 400; color: #666; font-size: 11px; padding: 6px 8px;
+  border-bottom: 1px solid #eceef3; position: sticky; top: 0; background: #fff; z-index: 1; }
 .cols td { padding: 8px; border-bottom: 1px solid #eceef3; color: #374151; }
 .cols td.col-type { color: #666; font-size: 11.5px; }
-.data-head { display: flex; align-items: center; gap: 8px; padding: 18px 0 8px; }
+.data-block { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; max-height: 52%; }
+.data-head { display: flex; align-items: center; gap: 8px; padding: 14px 0 8px; flex: 0 0 auto; }
+.data-body { min-height: 0; overflow: auto; }
 .data-title { font-size: 12.5px; font-weight: 500; color: #333; }
 .data-count { font-size: 11px; color: #666; background: #f7f8fb; border-radius: 9px; padding: 1px 7px; }
-.table-wrap { overflow-x: auto; padding-bottom: 4px; }
+.table-wrap { overflow: auto; padding-bottom: 4px; }
 .data-rows { width: 100%; border-collapse: collapse; font-size: 11.5px; white-space: nowrap; }
 .data-rows th { text-align: left; font-weight: 400; color: #666; font-size: 10.5px; padding: 5px 8px;
   border-bottom: 1px solid #eceef3; background: #fafbfd; position: sticky; top: 0; }
