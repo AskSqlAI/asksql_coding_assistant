@@ -21,7 +21,7 @@ PROVIDER_PRESETS = {
         "models": ["gpt-5.2", "gpt-5.2-chat-latest"],
     },
     "qwen": {
-        "label": "通义千问",
+        "label": "Qwen",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "models": ["qwen3.8-max", "qwen3.8-flash"],
     },
@@ -31,12 +31,12 @@ PROVIDER_PRESETS = {
         "models": ["kimi-k2.6", "kimi-k2.5"],
     },
     "glm": {
-        "label": "智谱 GLM",
+        "label": "GLM",
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "models": ["glm-5", "glm-5.3"],
     },
     "doubao": {
-        "label": "豆包",
+        "label": "Doubao",
         "base_url": "https://ark.cn-beijing.volces.com/api/v3",
         "models": ["doubao-seed-2-1-pro-260915"],
     },
@@ -46,17 +46,17 @@ PROVIDER_PRESETS = {
         "models": ["MiniMax-M2.7", "MiniMax-M3"],
     },
     "hunyuan": {
-        "label": "腾讯混元",
+        "label": "Hunyuan",
         "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
         "models": ["hy4", "hy4-flash"],
     },
     "xiaomi": {
-        "label": "小米 MiMo",
+        "label": "Xiaomi MiMo",
         "base_url": "https://api.xiaomimimo.com/v1",
         "models": ["mimo-v2.6-pro", "mimo-v2.6-flash"],
     },
     "generic": {
-        "label": "自定义（OpenAI 兼容）",
+        "label": "Custom (OpenAI-compatible)",
         "base_url": "",
         "models": [],
     },

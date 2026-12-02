@@ -186,7 +186,7 @@ export CODER_LLM_API_KEY=sk-...
 
 指定了已知 `provider` 但又没给 `CODER_LLM_BASE_URL` 时，文件里遗留的旧地址会被丢弃——否则换了厂商地址还是上一家的，排查起来很隐蔽。
 
-页面上的设置卡是同一套：选供应商、挑或直接输入模型、贴密钥；地址只在「自定义（OpenAI 兼容）」时出现。
+页面上的设置卡是同一套：选供应商、挑或直接输入模型、贴密钥；地址只在「Custom (OpenAI-compatible)」时出现。
 
 **runtime / memory 段（必填，第一次可原样保留）**
 
