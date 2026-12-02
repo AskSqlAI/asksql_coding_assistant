@@ -228,10 +228,10 @@ runtime:
   coding_profile: general       # general, or sp for stored procedures and complex scripts
 
 # ════════════════════════════════════════════════════════════════
-# 4. memory: business memory (leave as-is on the first run)
+# 4. memory: business memory (off unless you turn it on here or in the settings page)
 # ════════════════════════════════════════════════════════════════
 memory:
-  enabled: true                 # when off, no definitions are stored or injected
+  enabled: false                # when off, no definitions are stored or injected
   project_id: sales             # memory partition; single database: align with source_id;
                                 #   several databases: one project name, separated by source_id
   actor_id: local-user          # actor identity recorded with each memory entry

@@ -19,6 +19,8 @@
       </div>
     </section>
 
+    <MemoryCard :memory="memory" @saved="(value) => (memory = value)" />
+
     <ConnectionDialog v-model:show="dialogVisible" :connection="editing"
       @saved="() => loadConnections()" />
   </div>
@@ -30,12 +32,14 @@ import { NButton, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { request } from '@/api.js'
 import ModelCard from '@/components/settings/ModelCard.vue'
+import MemoryCard from '@/components/settings/MemoryCard.vue'
 import ConnectionRow from '@/components/settings/ConnectionRow.vue'
 import ConnectionDialog from '@/components/settings/ConnectionDialog.vue'
 
 const { t } = useI18n()
 const message = useMessage()
 const llm = ref(null)
+const memory = ref(null)
 const connections = ref([])
 const loading = ref(true)
 const dialogVisible = ref(false)
@@ -45,6 +49,7 @@ const loadSettings = async () => {
   try {
     const result = await request.get('/sql_coder/settings')
     llm.value = result.llm
+    memory.value = result.memory || { enabled: false }
   } catch (error) { message.error(error.message) }
 }
 

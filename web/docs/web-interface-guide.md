@@ -9,7 +9,7 @@ A **data subject** in the interface corresponds to one `source_id` under `databa
 The interface requires:
 
 1. Python dependencies and Node.js 18 or later installed locally;
-2. a running local bridge process pointing at the runtime configuration file to be used;
+2. a running local bridge process; **no configuration file has to be prepared** — the first start writes an empty skeleton, and the model, connections, semantic files and memory switch are set in the interface;
 3. the frontend served either by the bridge (after a build) or by the development server.
 
 Startup commands and the two deployment modes are documented in the [Web interface section of the README](../../README.md#web-interface). The rest of this document assumes the interface is open in a browser.
@@ -83,6 +83,12 @@ The dialog provides three actions. **Test** verifies connectivity and credential
 **Edit** opens the same dialog with the name read-only. If the dialect, host, port, database or user changes, saving regenerates the semantic file; when only fields that cannot affect the schema (for example the password) change, the existing file is reused.
 
 **Delete** requires confirmation. If any workspace still references the connection, its data is retained and the connection is marked disabled instead of removed: it disappears from the data-subject candidates for new workspaces, while existing workspaces remain usable. The interface reports `Still used by {count} workspaces, so it was disabled`.
+
+### 2.3 Memory
+
+The **Memory** switch at the bottom of the settings page governs business memory. When on, definitions, constraints and result conclusions confirmed in a session are stored locally and injected as context into later sessions; when off, nothing is read or written.
+
+It is off by default. With it off the system still keeps sessions, versions and debug evidence — it simply does not accumulate cross-session definitions. A change is written to the runtime configuration immediately (`memory.enabled`) and needs no bridge restart; open sessions apply it from their next request.
 
 ## 3. Generating the semantic file
 

@@ -55,9 +55,22 @@ class RuntimeConfig:
     def secret(self, section, name):
         return self.secrets(self.section(section), name, section)
 
+    #: Memory is off unless a configuration asks for it: the web interface starts with no
+    #: configuration at all, and an unconfigured install must not accumulate memory it never shows.
+    MEMORY_DEFAULTS = {"enabled": False, "project_id": "default", "actor_id": "local",
+                       "timezone": "Asia/Shanghai"}
+
+    @property
+    def memory(self):
+        value = self.data.get("memory")
+        return {**self.MEMORY_DEFAULTS, **(value if isinstance(value, dict) else {})}
+
     @property
     def databases(self):
         """Every configured database, keyed by source_id; `database:` stays a one-entry shorthand."""
+        if "database" not in self.data and "databases" not in self.data:
+            # Nothing configured yet: the settings page fills this in later.
+            return {}
         if "databases" in self.data:
             databases = {}
             for name, spec in self.section("databases").items():
@@ -87,6 +100,6 @@ class RuntimeConfig:
                 for key in ("source_id", "dialect", "driver", "host", "port", "database", "path", "schemas") if key in db}
 
     def scope(self, name=None):
-        memory = self.data["memory"]
+        memory = self.memory
         return {"project_id": memory["project_id"], "actor_id": memory["actor_id"],
                 "source_id": self.database(name)["source_id"]}

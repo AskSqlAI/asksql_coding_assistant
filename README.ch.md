@@ -187,7 +187,9 @@ mysql -h 127.0.0.1 -P 3306 -u coder_reader -p sales -e "show tables;"
 
 ### 第 4 步：创建配置文件
 
-仓库不自带可直接使用的配置，`examples/runtime.example.yaml` 是唯一模板（全部选项都在这一个文件里，带注释），复制一份改成自己的：
+**走 Web 界面的话，这一步及第 5 至 8 步都可以跳过。** 桥接进程首次启动时会自己生成一份空配置（模型、连接、记忆都留空），这些值随后在界面里填写，见[第 9 步](#第-9-步在-web-界面中配置并使用)。下面这套流程是给命令行使用的。
+
+`examples/runtime.example.yaml` 包含全部选项（带注释），命令行用法下复制一份改成自己的：
 
 ```bash
 cp examples/runtime.example.yaml coder.yaml
@@ -261,6 +263,7 @@ export CODER_LLM_API_KEY=sk-...
 | `runtime.language`       | 输出语言   | `chinese` / `english`                                         |
 | `runtime.mode`           | 工作模式   | `ordinary` 直接产出 SQL；`plan` 先出查询计划、经你确认后再写                     |
 | `runtime.coding_profile` | 编码侧重   | `general` 通用；`sp` 存储过程与复杂脚本                                   |
+| `memory.enabled`         | 记忆开关   | 默认 `false`：不写入也不注入。需要累积业务口径时改为 `true`，或在设置页打开「记忆模式」                |
 | `memory.project_id`      | 记忆分区   | 单库时可与 `source_id` 对齐；多库时用同一个项目名（如 `demo`），库之间由 `source_id` 区分 |
 | `memory.actor_id`        | 操作者标识  | 自取，如 `local-user`                                             |
 | `memory.timezone`        | 记忆时区   | 如 `Asia/Shanghai`                                             |
@@ -359,9 +362,16 @@ coder debug --config coder.yaml --session <session_id> --main
 
 **怎么确认这步成功了：** `results` 里有列名与数据行，没有 error。整条链路到此跑通。
 
-### 第 9 步（可选）：改用 Web 界面
+### 第 9 步：在 Web 界面中配置并使用
 
-第 2 至 5 步形成的运行配置为 Web 界面所用；语义文件可在界面内生成，也可沿用第 6 步的产物。启动方式见 [Web 界面](#web-界面)，界面内各项操作见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)。
+**不需要先写配置文件。** 启动桥接、打开页面，按下列顺序在界面内完成配置；逐项操作与界面截图见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)。
+
+1. **模型服务**：选择供应商，填写模型名与 API Key，点「测试连接」确认可用后保存。
+2. **数据库连接**：添加只读账号，点「保存并生成语义文件」，语义文件写进 `content/semantic/`。
+3. **记忆模式**：设置页底部的开关，默认关闭；需要累积业务口径时再打开。
+4. **新建工作区**：数据主题选上一步生成的库，即可开始提问。
+
+配置写入桥接启动时指定的文件（不指定则为仓库根目录的 `runtime.private.yaml`，首次启动自动生成，已在 `.gitignore` 中）。此后命令行与 Web 界面读写同一份文件，不存在两套配置。启动方式见 [Web 界面](#web-界面)。
 
 ### 常见错误排查
 
@@ -398,7 +408,9 @@ coder debug --config coder.yaml --session <session_id> --main
 
 Web 界面与 CLI 共用同一套 SDK，桥接进程经 SDK 与工作区存储同核心交互。从模型配置到 SQL 验证的逐项操作说明（含界面截图）见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)。
 
-前置条件：已按快速开始第 4、5 步写好运行配置文件（`coder.yaml`），桥接进程以该文件启动。语义文件可在此界面内生成（见使用说明第 3 节）；若已由 `coder scan` 生成，其 `semantic_model.name` 必须等于配置中的 `source_id`（`scan` 默认已写入该值，不要手改；注意不是 `database` 字段），Web 端按该值匹配数据主题。运行环境需 Node.js 18 或更高版本。
+前置条件：只有一个——Node.js 18 或更高版本。**不需要预先准备配置文件，也不需要填任何模板占位**：桥接进程启动时若找不到配置文件，会生成一份内容为空骨架（`llm: {}`、`databases: {}`、`memory.enabled: false`），模型服务、数据库连接、语义文件与记忆开关全部在界面内配置。
+
+若配置文件已存在（例如命令行流程留下的），界面直接读写同一份文件，两种入口不会各存一套配置。语义文件可在界面内生成（见使用说明第 3 节）；若已由 `coder scan` 生成，其 `semantic_model.name` 必须等于该连接的标识（`scan` 默认已写入，不要手改），Web 端按该值匹配数据主题。
 
 ### 启动方式
 
@@ -410,7 +422,7 @@ Web 界面与 CLI 共用同一套 SDK，桥接进程经 SDK 与工作区存储�
 # 终端一：启动本地桥接（常驻前台，需已激活 .venv）
 cd web
 pip install -e ..                 # 未安装可编辑包时执行
-python server/bridge.py --config ../coder.yaml --port 8777
+python server/bridge.py --port 8777      # 无需 --config：首次启动自动生成
 
 # 终端二：启动前端开发服务器（已将 /ask 代理至 8777）
 cd web
@@ -426,7 +438,7 @@ npm run dev                       # http://127.0.0.1:5173
 cd web
 npm install
 npm run build                     # 构建产物写入 web/dist
-python server/bridge.py --config ../coder.yaml --port 8777
+python server/bridge.py --port 8777      # 无需 --config：首次启动自动生成
 ```
 
 浏览器访问 `http://127.0.0.1:8777`。桥接进程对 `/ask/` 以外的路径直接托管 `web/dist` 中的静态文件，文件不存在时回落到 `index.html`。该方式不提供热更新：修改前端代码后须重新执行 `npm run build`。
