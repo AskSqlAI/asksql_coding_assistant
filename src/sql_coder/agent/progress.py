@@ -35,7 +35,7 @@ def progress_value(value):
 class ProgressGuard:
     def __init__(self, max_retries=0):
         # The loop's own retry budget. While retries remain the guard stays out of the way,
-        # because the engine still owes the model its "[放弃]" observation and that soft
+        # because the engine still owes the model its give-up observation and that soft
         # landing is far more useful than killing the run one step early.
         self.max_retries = max_retries
         self.previous = None
@@ -49,7 +49,7 @@ class ProgressGuard:
             return
         tool = str((action or {}).get("tool") or "")
         detail = self.blocked_detail.get(key) or {}
-        # A *failing* action that still has retry budget is left to the loop's own "[放弃]"
+        # A *failing* action that still has retry budget is left to the loop's own give-up
         # escape hatch: that soft landing tells the model what happened, whereas stopping
         # one step early just kills the run with a generic no-progress error. Repeats that
         # never failed (e.g. re-reading the same schema) are still cut immediately.

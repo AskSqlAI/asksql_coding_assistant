@@ -20,7 +20,7 @@ import { NConfigProvider, NMessageProvider, dateEnUS, dateZhCN, enUS, zhCN } fro
 
 const { locale } = useI18n()
 const route = useRoute()
-// 组件库语言跟随界面语言，避免日期、空态等内置文案与界面不一致。
+// Keep the component library locale in sync with the interface so dates and empty states match.
 const naiveLocale = computed(() => (locale.value === 'zh-CN' ? zhCN : enUS))
 const naiveDateLocale = computed(() => (locale.value === 'zh-CN' ? dateZhCN : dateEnUS))
 

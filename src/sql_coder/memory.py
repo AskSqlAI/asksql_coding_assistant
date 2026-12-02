@@ -18,6 +18,7 @@ MEMORY_TEXT = {
         "clarify_pending": "waiting",
         "plan": "Plan {ref}: {status}",
         "plan_pending": "pending review",
+        "pending_review": "pending review",
         "sql": "SQL {ref}: saved, not executed or verified",
         "definitions": "Definitions {batch}: {refs}, {count} item(s)",
         "updated": "Definition {collection} entry {logical} ({record}, {op}) updated",
@@ -32,6 +33,7 @@ MEMORY_TEXT = {
         "clarify_pending": "待回答",
         "plan": "计划 {ref}：{status}",
         "plan_pending": "待审核",
+        "pending_review": "待审核",
         "sql": "SQL {ref}：已保存，未执行验证",
         "definitions": "口径 {batch}：{refs}，共 {count} 项",
         "updated": "口径已更新 {collection} 条目 {logical}（{record}，{op}）",
@@ -170,7 +172,10 @@ class MemoryCoordinator:
             state = text["clarify_answered"] if kind.endswith("resolved") else text["clarify_pending"]
             line = text["clarify"].format(id=p["checkpoint_id"], state=state)
         elif kind.startswith("plan."):
-            line = text["plan"].format(ref=p["plan_ref"], status=p.get("status", text["plan_pending"]))
+            status = p.get("status") or "pending_review"
+            # Events written before the status became canonical still carry the Chinese label.
+            status = text.get(status, text["plan_pending"] if status == "待审核" else status)
+            line = text["plan"].format(ref=p["plan_ref"], status=status)
         elif kind == "work_record.committed":
             line = text["sql"].format(ref=p["revision"]["reference_id"])
         else:

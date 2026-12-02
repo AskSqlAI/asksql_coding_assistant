@@ -1,5 +1,5 @@
-// 稳定性测试驱动：按 s2_shopping_us.py 的 section 建窗口，普通/规划两路各跑前两问。
-// 只读测试文件、不改任何源码；每次尝试都落盘，进程中断后可续跑。
+// Stability driver: create one window per section of s2_shopping_us.py and run the first two questions in normal and plan mode.
+// The test file is read-only and no source is modified; every attempt is written to disk so the run can resume.
 import { createRequire } from 'node:module'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -22,7 +22,7 @@ const done = rawState.done || rawState
 const windows = rawState.windows || {}
 const saveState = () => writeFileSync(stateFile, JSON.stringify({ done, windows }, null, 2))
 
-// ── 解析测试文件：section 注释 + query 赋值，每节取前两问 ────────────────────
+// -- Parse the test file: section comments plus query assignments, first two questions per section --
 function parseSections() {
   const lines = readFileSync(TEST_FILE, 'utf8').split('\n')
   const sections = []
@@ -111,7 +111,7 @@ async function waitTerminal(before, timeout) {
         await sleep(1500)
         continue
       }
-      // 没有「按规划生成」：记录并取消等待，避免卡死
+      // No Generate from plan button: record it and cancel the pending step instead of hanging
       const quiet = page.locator('.wait-bar .bar-quiet')
       if (await quiet.count()) { await quiet.click(); await sleep(1500) }
       continue
@@ -133,7 +133,7 @@ async function runQuestion(section, question, mode) {
   await page.goto(`${BASE}/w/${workspace.id}`, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('.composer textarea', { timeout: 30000 })
   await sleep(600)
-  // 上一问若留下待决状态，先取消等待（不清掉会挡住模式切换）
+  // Cancel any pending checkpoint left by the previous question; it blocks a mode switch
   for (let guard = 0; guard < 3; guard += 1) {
     if (await page.locator('.wait-bar .bar-quiet').count()) {
       await page.locator('.wait-bar .bar-quiet').click().catch(() => {})
@@ -162,7 +162,7 @@ async function runQuestion(section, question, mode) {
   try {
     await page.locator('.composer textarea').fill(question.text)
     await page.locator('.send-button').click()
-    // 先确认这一轮真的启动了（发送按钮进入处理/停止态），否则会把"没点上"误判为流程结束
+    // Confirm the round actually started (the send button turns busy/stop); otherwise a missed click looks like completion
     await page.waitForFunction(() => {
       const button = document.querySelector('.send-button')
       return document.querySelector('.stop-button') || document.querySelector('.badge.active') ||
@@ -170,7 +170,7 @@ async function runQuestion(section, question, mode) {
     }, null, { timeout: 20000 })
     outcome = await waitTerminal(before.sql_version, PER_QUESTION_TIMEOUT)
     if (!outcome.timeout) {
-      // 等元数据刷新
+      // Wait for metadata to refresh
       await sleep(1500)
     }
   } catch (e) {
@@ -206,7 +206,7 @@ async function attempt(section, question, mode) {
         error: String(error.message || error).slice(0, 300), consoleErrors: [] }
     }
     record.attempt = tries
-    // 分析类问题可能只给结论、不建版本；流程完整即通过，SQL 是否落版另记
+    // Analysis questions may only return a conclusion without a version; a complete flow passes and versioning is recorded separately
     const ok = !record.error && !record.timeout && !record.consoleErrors.length &&
       (record.sqlAfter > record.sqlBefore || record.messagesAfter > record.messagesBefore)
     record.verdict = ok ? 'passed' : 'failed'

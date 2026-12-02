@@ -16,7 +16,6 @@ from typing import Any
 
 from ..agent.agent import SmartAgent, Step
 from ..agent.progress import AgentProgressError, ProgressGuard, RunBudget, fingerprint, progress_value
-from ..agent.memory import MemoryManager
 from ..agent.policy import AgentPolicy
 from ..agent.tools import Tool
 from ..agent.tools.result_adapter import StructuredResultAdapter
@@ -464,7 +463,7 @@ from ..model import ModelClient as CoderModel
 
 
 # One retry budget, four consumers: the planner prompt rule, the history payload field,
-# the progress guard and the loop's own "[放弃]" escape hatch. Keeping a single number
+# the progress guard and the loop's own give-up escape hatch. Keeping a single number
 # stops the model from being told a budget the loop does not actually enforce.
 CODER_MAX_RETRIES = 3
 
@@ -473,7 +472,7 @@ class CoderPolicy(AgentPolicy):
     def __init__(self, context, cancelled=lambda: False, max_retries=CODER_MAX_RETRIES):
         self.context, self.cancelled = context, cancelled
         # The same budget the loop enforces, so the guard defers while retries remain and
-        # the model still receives its "[放弃]" observation before anything hard-stops.
+        # the model still receives its give-up observation before anything hard-stops.
         self.progress_guard = ProgressGuard(max_retries=max_retries)
         # The loop hands these over so a finish can be judged against what the turn actually did:
         # which tools ran, whether one of them was a reply, and how many corrections it already got.
@@ -722,7 +721,7 @@ class CoderPlanner:
         self.context, self.model, self.policy = context, model, policy
         self.budget = budget or RunBudget()
         # Must stay in sync with the SmartAgent retry budget: the same number drives the
-        # prompt rule, the payload field and the engine's "[放弃]" escape hatch.
+        # prompt rule, the payload field and the engine's give-up escape hatch.
         self.max_retries = max_retries
         self.tools = {tool.name: tool for tool in tools}
 
@@ -877,7 +876,7 @@ class CoderPlanner:
         )
 
     async def plan_next_step(self, user_question, source_id, history, llm_config,
-                             memory_manager=None, output_lang=None, **kwargs):
+                             output_lang=None, **kwargs):
         if self.policy.cancelled():
             raise CoderCancelled("run cancelled")
         # The policy judges finishes against the same steps the planner sees.
@@ -1295,8 +1294,7 @@ class CoderAgentSession:
         self.agent = SmartAgent(self.tools, max_steps=step_budget, max_retries=CODER_MAX_RETRIES,
                                 planner=self.planner, policy=self.policy,
                                 hook_registry=build_coder_hook_registry(self),
-                                hook_checkpoint_store=CoderWorkspaceHookStore(store, context),
-                                memory_manager=MemoryManager())
+                                hook_checkpoint_store=CoderWorkspaceHookStore(store, context))
 
     async def update_memory(self, operations):
         self.policy.before_tool("update_memory", {})
@@ -1964,8 +1962,9 @@ class CoderAgentSession:
                    "fallback_from": cause,
                    "sample_evidence": self.sample_evidence()}
         if generate_fallback_notice_enabled() and node.get("id") not in self.context.fallback_notices:
-            # temporary=True → 这条提示进「思考」时间线，按到达顺序排在触发它的工具步骤之后，
-            # 不会作为一条结果消息插到对话流末尾（之前就是这样错位的）。
+            # temporary=True routes this note into the reasoning timeline, right after the tool step
+            # that triggered it, instead of appending it as a result message at the end of the
+            # conversation (which is where it used to land, out of order).
             self.context.fallback_notices.add(node.get("id"))
             await self.message(coder_t(self.context, "coder_msg_draft_fallback", node_id=node.get("id")),
                                temporary=True)

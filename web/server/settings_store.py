@@ -42,7 +42,7 @@ class SettingsError(Exception):
 def read_document(path):
     document = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     if not isinstance(document, dict) or document.get("version") != 1:
-        raise SettingsError("配置文件格式不正确", code="CONFIG_INVALID")
+        raise SettingsError("Invalid configuration file format", code="CONFIG_INVALID")
     return document
 
 
@@ -59,7 +59,7 @@ def write_document(path, document):
             shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
         os.replace(temporary, path)
     except OSError as error:
-        raise SettingsError(f"配置文件写入失败：{error}", code="CONFIG_WRITE_FAILED", status=403)
+        raise SettingsError(f"Failed to write the configuration file: {error}", code="CONFIG_WRITE_FAILED", status=403)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -108,7 +108,7 @@ def connection_view(entry, semantic=None):
 def normalize_connection(payload, existing=None):
     dialect = str(payload.get("dialect") or (existing or {}).get("dialect") or "mysql").strip().lower()
     if dialect not in DIALECTS:
-        raise SettingsError("不支持这种数据库类型", code="INVALID_DIALECT")
+        raise SettingsError("Unsupported database dialect", code="INVALID_DIALECT")
     entry = dict(existing or {})
     for field in CONNECTION_FIELDS:
         if field in payload and payload[field] is not None:
@@ -121,7 +121,7 @@ def normalize_connection(payload, existing=None):
         try:
             entry["port"] = int(entry["port"])
         except (TypeError, ValueError):
-            raise SettingsError("端口必须是数字", code="INVALID_PORT")
+            raise SettingsError("Port must be a number", code="INVALID_PORT")
     # `null` means "keep the stored one"; an empty string clears it on purpose.
     if "password" in payload:
         password = payload["password"]
@@ -133,7 +133,7 @@ def normalize_connection(payload, existing=None):
             entry["password"] = password
     if dialect == "sqlite":
         if not entry.get("path"):
-            raise SettingsError("SQLite 需要文件路径", code="PATH_REQUIRED")
+            raise SettingsError("SQLite requires a file path", code="PATH_REQUIRED")
         for field in ("host", "port", "username", "database", "charset", "password"):
             entry.pop(field, None)
     else:
@@ -150,9 +150,9 @@ def upsert_connection(document, payload, source_id=None):
     creating = source_id is None
     key = str(source_id or payload.get("source_id") or "").strip()
     if not key:
-        raise SettingsError("连接名称不能为空", code="SOURCE_ID_REQUIRED")
+        raise SettingsError("Connection name is required", code="SOURCE_ID_REQUIRED")
     if creating and key in databases:
-        raise SettingsError("同名连接已存在", code="DUPLICATE_SOURCE_ID", status=409)
+        raise SettingsError("A connection with this name already exists", code="DUPLICATE_SOURCE_ID", status=409)
     entry = normalize_connection(payload, None if creating else databases.get(key, {}))
     entry["source_id"] = key
     databases[key] = entry
@@ -163,7 +163,7 @@ def remove_connection(document, source_id):
     upgrade_databases(document)
     databases = document.get("databases") or {}
     if source_id not in databases:
-        raise SettingsError("连接不存在", code="CONNECTION_NOT_FOUND", status=404)
+        raise SettingsError("Connection not found", code="CONNECTION_NOT_FOUND", status=404)
     entry = databases.pop(source_id)
     return connection_view(entry)
 
@@ -191,7 +191,7 @@ def update_llm(document, payload):
     requested = str(payload.get("provider") or "").strip()
     provider = canonical_provider(requested)
     if requested and not provider:
-        raise SettingsError("不支持这个模型供应商", code="INVALID_PROVIDER")
+        raise SettingsError("Unsupported model provider", code="INVALID_PROVIDER")
     if provider:
         llm["provider"] = provider
         if provider == "generic":
@@ -254,7 +254,7 @@ def test_database(entry, base):
             connection = sqlite3.connect(str(config.path(entry["path"])))
             query = "SELECT sqlite_version()"
         else:
-            raise SettingsError("不支持这种数据库类型", code="INVALID_DIALECT")
+            raise SettingsError("Unsupported database dialect", code="INVALID_DIALECT")
         cursor = connection.cursor()
         cursor.execute(query)
         version = cursor.fetchone()

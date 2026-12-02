@@ -1,4 +1,4 @@
-// 快捷命令：与参考界面同一份分组与 id；id 保持语言无关，文案走 i18n。
+// Slash commands: same groups and ids as the reference UI; ids stay language-neutral and labels go through i18n.
 export const coderCommandGroups = [
   {
     key: 'coder_cmd_group_general',
@@ -31,7 +31,7 @@ export const parseCoderCommands = (value) => {
   return { commands, content, unknown: '' }
 }
 
-// CodeMirror 用 UTF-16 偏移，Python 用 Unicode 码点。
+// CodeMirror offsets are UTF-16 code units; Python counts Unicode code points.
 export const coderSqlTarget = (sql, version, selection) => {
   const from = selection?.start || 0
   const to = selection?.end > from ? selection.end : sql.length

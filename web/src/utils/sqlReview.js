@@ -1,15 +1,15 @@
-// Coder 模型改动复核：把 (原版本, 模型提案) 的差异归纳成「代码块」，并给出块级决定的计算。
-// 纯函数，便于单测。
+// Coder change review: group the diff of (committed version, model proposal) into blocks and
+// compute per-block decisions. Pure functions, which keeps them unit-testable.
 //
-// 分块规则（无阈值）：只有"连续变更"才算一个块 —— 相邻的删除/替换/新增同属一块。
-// 配色规则（按行，不是按块）：新增行=绿、替换行=蓝；这样才能看出"哪几行是新加的"。
+// Block rule (no threshold): only contiguous changes form a block; adjacent delete/replace/insert stay together.
+// Colour rule (per line, not per block): inserted = green, updated = blue; that is what shows which lines are new.
 //
-// 【行归属只用一份依据】所有"哪几行变了"的判断都来自**文档级行对齐**（行级 LCS），
-// 不再用"字符偏移 → 行号"去猜：字符偏移在插入换行时落在**上一行行尾**，
-// 但真正新出现的是**下一行**，靠偏移映射会把没改的行一起标上。
+// [One source of truth for line ownership] Every "which lines changed" decision comes from the
+// document-level line alignment (line-level LCS), never from guessing "character offset -> line number":
+// an offset lands at the end of the previous line when a newline is inserted, while the line that
 import { diff } from '@codemirror/merge'
 
-// 每行的起始偏移，仅用于把块的字符区间映射到行（拒绝时要用字符区间）
+// Start offset of each line; used only to map a block's character range to lines.
 const lineOffsets = (text) => {
   const offsets = [0]
   for (let index = 0; index < text.length; index += 1) {
@@ -18,7 +18,7 @@ const lineOffsets = (text) => {
   return offsets
 }
 
-/** 位置 → 0 起的行下标 */
+/** Position -> zero-based line index */
 const lineIndexAt = (offsets, pos) => {
   let low = 0
   let high = offsets.length - 1
@@ -33,21 +33,21 @@ const lineIndexAt = (offsets, pos) => {
 const lineCount = (text) => (text ? text.replace(/\n$/, '').split('\n').length : 0)
 
 /**
- * 手改侧的行比较键：忽略首尾空白。
+ * Comparison key for user edits: ignore leading and trailing whitespace.
  *
- * 编辑器在行首缩进里按回车时（CodeMirror 的智能缩进）会**把这一行原有的缩进吃掉、
- * 按新缩进重写**，于是"下面那行"的缩进被改了 —— 那不是用户改的内容，
- * 不该被标成「你的修改」。所以判断手改只比较内容，忽略纯缩进差异；
- * 行内部的空白仍然算改动（`SELECT a,b` → `SELECT a, b` 要标出来）。
+ * When Enter is pressed inside a line's indentation, CodeMirror's smart indent rewrites
+ * that indentation, so the following line's indent can change without the user editing it.
+ * That is not a user edit and must not be marked as one; compare content only and ignore
+ * pure indentation differences. Whitespace inside a line still counts (SELECT a,b -> SELECT a, b).
  */
 const contentKey = (line) => String(line ?? '').trim()
 
-/** 原文比较键（模型侧）：文本确实变了就算变了，缩进改动也要如实标注 */
+/** Raw comparison key (model side): any textual change counts, indentation included */
 const exactKey = (line) => line
 
 /**
- * 行级 LCS 对齐 + 「整段删除 ↦ 整段新增」逐行配对成替换。
- * @returns {string[]} 与 `propLines` 等长：'same' | 'insert' | 'update'
+ * Line-level LCS alignment, with "whole block deleted -> whole block inserted" paired into updates.
+ * @returns {string[]} same length as propLines: 'same' | 'insert' | 'update'
  */
 const matchLines = (baseLines, propLines) => {
   const rows = baseLines.length
@@ -71,10 +71,10 @@ const matchLines = (baseLines, propLines) => {
   }
   while (i < rows) { walk.push(['base', i, -1]); i += 1 }
   while (j < cols) { walk.push(['prop', -1, j]); j += 1 }
-  // 与基准一字不差的行必须显式标成 same：默认值是 insert，
-  // 否则块内"没变的那几行"会被当成新增行一起涂色。
+  // Lines identical to the baseline must be marked same explicitly: the default is insert,
+  // otherwise unchanged lines inside a block would be painted as additions.
   for (const entry of walk) if (entry[0] === 'same') kinds[entry[2]] = 'same'
-  // 「整段删除 + 整段新增」逐行配对成替换
+  // Pair "whole block deleted + whole block inserted" line by line into updates
   let index = 0
   while (index < walk.length) {
     if (walk[index][0] !== 'base') { index += 1; continue }
@@ -88,8 +88,8 @@ const matchLines = (baseLines, propLines) => {
 }
 
 /**
- * 大文档的线性兜底（避免 O(n·m)）：去掉公共前缀 / 后缀行，中间部分按变更处理。
- * 只在行数乘积过大时使用；改动通常都是局部的，效果足够。
+ * Linear fallback for large documents (avoids O(n*m)): strip the common prefix/suffix lines and treat the middle as changed.
+ * Used only when the product of line counts is large; edits are usually local, so this is enough.
  */
 const linearLineKinds = (baseKeys, propKeys) => {
   let head = 0
@@ -106,7 +106,7 @@ const linearLineKinds = (baseKeys, propKeys) => {
   return kinds
 }
 
-/** 文档级行对齐：新文本每一行的类型（same / insert / update）；模型侧与手改侧共用 */
+/** Document-level alignment: type of every line in the new text (same / insert / update), shared by both sides */
 const alignLineKinds = (baseText, newText, keyOf) => {
   const baseKeys = String(baseText ?? '').split('\n').map(keyOf)
   const propKeys = String(newText ?? '').split('\n').map(keyOf)
@@ -116,19 +116,19 @@ const alignLineKinds = (baseText, newText, keyOf) => {
 }
 
 /**
- * 把两段文本的差异归纳成代码块。
+ * Group the difference between two texts into blocks.
  *
- * `@codemirror/merge` 的 `diff()` 给出**字符级**变更（块的 fromA/toA/fromB/toB，
- * 「拒绝」按它做定向替换），但**行区间与逐行类型取自文档级行对齐**：
- * 先取该变更覆盖到的行作为候选窗口，再向两侧扩展到连续有变化的行，
- * 最后去掉两端与基准相同的行。这样"插入一个空行"只会落在那个空行上，
- * 不会连累上一行 / 下一行（用户反馈过的错标）。
+ * @codemirror/merge diff() reports character-level changes (fromA/toA/fromB/toB per change,
+ * used for targeted replacement on rejection), while line ranges and per-line types come from
+ * the document-level alignment: take the lines the change covers as a candidate window, extend
+ * it to contiguous changed lines, then drop unchanged lines at both ends. Inserting one blank
+ * line therefore marks that line only, not its neighbours (a mis-mark reported by users).
  *
  * @returns {Array<{id,index,fromA,toA,fromB,toB,origFrom,origTo,kind,lineKinds,
  *                  startLine,endLine,deletedLines,addedLines}>}
- *   kind: 'insert' | 'update' | 'delete'（块的总体类型，用于块头文案）
- *   lineKinds[i]: 块内第 i 行（startLine+i）的类型（insert/update/delete/same）
- *   origFrom/origTo: **提案文档原始坐标**，永不被重映射，用于计算「模型基线」
+ *   kind: 'insert' | 'update' | 'delete' (overall block type, used in the block header)
+ *   lineKinds[i]: type of line i in the block (startLine+i): insert/update/delete/same
+ *   origFrom/origTo: original coordinates in the proposal, never remapped, used for the model baseline
  */
 export const reviewBlocks = (baseText = '', newText = '') => {
   const base = String(baseText ?? '')
@@ -142,21 +142,21 @@ export const reviewBlocks = (baseText = '', newText = '') => {
     const fromB = Math.min(change.fromB, next.length)
     const toB = Math.min(change.toB, next.length)
     if (fromB === toB) {
-      // 纯删除：提案侧没有对应行，锚在删除位置所在行
+      // Pure deletion: the proposal has no matching line, anchor at the line holding the deletion
       const anchor = lineIndexAt(offsets, fromB)
       return { fromA, toA, fromB, toB, start: anchor, end: anchor }
     }
     const candidates = new Set([lineIndexAt(offsets, fromB), lineIndexAt(offsets, Math.max(fromB, toB - 1))])
-    // 起点落在 [fromB, toB] 的行 = 由这次插入新产生的行
+    // Lines whose start falls in [fromB, toB] are the lines created by this insertion
     for (let index = 0; index < offsets.length; index += 1) {
       if (offsets[index] >= fromB && offsets[index] <= toB) candidates.add(index)
     }
     let start = Math.min(...candidates)
     let end = Math.max(...candidates)
-    // 连续有变化的行同属一块（无阈值分块）
+    // Contiguous changed lines form one block (no threshold)
     while (start > 0 && kinds[start - 1] !== 'same') start -= 1
     while (end + 1 < kinds.length && kinds[end + 1] !== 'same') end += 1
-    // 两端与基准相同的行不属于这次改动
+    // Lines identical to the baseline at both ends are not part of this change
     while (start < end && kinds[start] === 'same') start += 1
     while (end > start && kinds[end] === 'same') end -= 1
     return { fromA, toA, fromB, toB, start, end }
@@ -185,14 +185,14 @@ export const reviewBlocks = (baseText = '', newText = '') => {
       origFrom: block.fromB, origTo: block.toB,
       kind, lineKinds,
       startLine: block.start + 1, endLine: block.end + 1,
-      // 行数要按**合并后**的区间算：字符级片段的行数相加没有意义
+      // Count lines over the merged range; summing the line counts of character fragments is meaningless
       deletedLines: lineCount(base.slice(block.fromA, block.toA)),
       addedLines: lineCount(next.slice(block.fromB, block.toB))
     }
   })
 }
 
-/** 按块区间取文档级逐行类型（供调用方/单测单独使用） */
+/** Document-level per-line types over a block range (also for callers and unit tests) */
 export const blockLineKinds = (baseText = '', newText = '', block) => {
   const expected = block.endLine - block.startLine + 1
   if (block.fromB === block.toB) return new Array(expected).fill('delete')
@@ -203,8 +203,8 @@ export const blockLineKinds = (baseText = '', newText = '', block) => {
 }
 
 /**
- * 常驻态标记条：逐行出条，颜色取**该行**的类型（新增绿 / 替换蓝）；纯删除块不显示。
- * pos 决定块内首/中/末行的圆角，用来把相邻行连成一条。
+ * Persistent marker bars: one bar per line, coloured by that line's type (insert green / update blue); pure deletions draw none.
+ * pos decides the corner radius of the first/middle/last bar so adjacent lines join into one strip.
  */
 export const barSpans = (blocks, decisions = {}) => {
   const spans = []
@@ -223,9 +223,9 @@ export const barSpans = (blocks, decisions = {}) => {
 }
 
 /**
- * 「模型基线」：提案内容，但把**已拒绝**的块换成改动前的原文。
- * 这是判断"哪些行是用户自己改的"的比较基准 —— 拒绝造成的回退不算用户改动。
- * 按原始坐标**降序**替换，避免前一次替换影响后一次的偏移。
+ * "Model baseline": the proposal content with rejected blocks replaced by their pre-change text.
+ * This is the reference for deciding which lines the user edited; reverted rejections are not edits.
+ * Replace in descending original coordinates so one replacement cannot shift the next.
  */
 export const baselineText = (proposalText = '', blocks = [], decisions = {}) => {
   let text = String(proposalText ?? '')
@@ -239,14 +239,14 @@ export const baselineText = (proposalText = '', blocks = [], decisions = {}) => 
 }
 
 /**
- * 用户手改涉及的行 = 当前文档与「模型基线」的**内容**差异。
+ * Lines touched by the user = content difference between the current document and the model baseline.
  *
- * 两条规则（都是按用户反馈定的）：
- * 1. 比较**行内容**而不是字符偏移 —— 插入换行时字符偏移落在上一行行尾，
- *    按偏移映射会把上一行/下一行一起标上，用户看到的就是"没改的行也被标记了"。
- * 2. 忽略首尾空白 —— 编辑器智能缩进会顺手改掉相邻行的缩进，那不是用户改的内容。
+ * Two rules, both from user feedback:
+ * 1. Compare line content, not character offsets: when a newline is inserted the offset lands at
+ *    the end of the previous line, so offset mapping also marks the neighbouring line; users saw
+ *    unchanged lines marked. 2. Ignore leading and trailing whitespace: smart indent adjusts
  *
- * 因为是每次按内容重算，**把手改撤掉（或改回原样）后差异消失，紫条也随之消失**。
+ *    neighbouring indentation, which is not a user edit. Since this is recomputed from content,
  */
 export const userEditedLines = (baseline = '', current = '') => {
   const base = String(baseline ?? '')
@@ -265,12 +265,12 @@ export const countAccepted = (blocks, decisions = {}) =>
   blocks.filter((block) => decisions[block.id] === 'accept').length
 
 /**
- * 「拒绝」要做的定向替换。
+ * Targeted replacements performed by "reject".
  *
- * 现在**只有拒绝才改文本**：接受 = 保留编辑器里的当前内容（可能含用户手改），
- * 所以不再整体重建文档，用户的手动编辑不会被模型提案文本覆盖。
+ * Only rejection changes text now: accept keeps whatever the editor holds (including user edits),
+ * so the document is never rebuilt and user edits cannot be overwritten by the proposal.
  *
- * @returns {Array<{from:number,to:number,insert:string}>} 按 from 升序、互不重叠
+ * @returns {Array<{from:number,to:number,insert:string}>} ascending by from, non-overlapping
  */
 export const rejectSpecs = (blocks = [], decisions = {}) => blocks
   .filter((block) => decisions[block.id] === 'reject')
@@ -281,6 +281,6 @@ export const rejectSpecs = (blocks = [], decisions = {}) => blocks
   }))
   .sort((left, right) => left.from - right.from)
 
-/** 块头文案的数据：第 x–y 行 · 类型 */
+/** Data for the block header: lines x-y, type */
 export const blockRange = (block) => (block.startLine === block.endLine
   ? `${block.startLine}` : `${block.startLine}–${block.endLine}`)

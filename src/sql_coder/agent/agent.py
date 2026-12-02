@@ -11,22 +11,19 @@ from .progress import AgentProgressError
 
 class SmartAgent:
     def __init__(self, tools, max_steps, max_retries, *, planner, policy,
-                 hook_registry, hook_checkpoint_store, memory_manager):
+                 hook_registry, hook_checkpoint_store):
         self.tools = {tool.name: tool for tool in tools}
         self.max_steps, self.max_retries = max_steps, max_retries
         self.planner, self.policy = planner, policy
         self.hook_registry, self.hook_checkpoint_store = hook_registry, hook_checkpoint_store
-        self.memory_manager = memory_manager
         self.history = []
         self.save_history = None
 
     async def run(self, *, user_question, on_event=None, resume_from_hook=None, **context):
         history = self.history
-        self.memory_manager.start_new_round(round_id=context.get("task_id", ""),
-                                           chat_id=context.get("chat_id", ""), user_question=user_question)
         for index in range(self.max_steps):
             step = await self.planner.plan_next_step(user_question, None, history, {},
-                                                     self.memory_manager, output_lang=context.get("output_lang"))
+                                                     output_lang=context.get("output_lang"))
             if step.action is None:
                 # A no-action step is a claim that the turn is over, so the policy judges it
                 # before the run can end. A rejection is another observation for the next

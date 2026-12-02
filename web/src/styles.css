@@ -1,4 +1,4 @@
-/* 与参考项目一致的全局基线：字体、滚动条、Markdown 正文底色 */
+/* Global baseline matching the reference project: typography, scrollbars, Markdown background */
 @import 'github-markdown-css/github-markdown-light.css';
 
 html { scrollbar-width: none; }

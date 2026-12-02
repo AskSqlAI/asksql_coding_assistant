@@ -1,6 +1,6 @@
-// 英文输出检测：用 s2_shopping_us.py 的前三题，在 normal / plan 两种模式下各跑一遍，
-// 统计助手正文（剔除 ```sql 代码块与行内代码）里的中文字符。
-// 中文出现在 SQL 里不算问题：数据库本身含中文字符。
+// English-output check: run the first three questions of s2_shopping_us.py in normal and plan mode,
+// counting CJK characters in assistant text excluding SQL fences and inline code.
+// CJK inside SQL is not counted: the database itself stores Chinese text.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 const TEST_FILE = 'C:/Users/dell/PycharmProjects/asksql_20250910/asksql_tasks/test/s2_shopping_us.py'
@@ -38,7 +38,7 @@ async function api(path, body) {
   return text.startsWith('data:') ? null : (text ? JSON.parse(text) : null)
 }
 
-// 剔除 SQL 代码块与行内代码后，统计中文字符
+// Count CJK characters after removing SQL fences and inline code
 function proseOnly(markdown) {
   return String(markdown || '')
     .replace(/```[\s\S]*?```/g, ' ')
@@ -62,7 +62,7 @@ async function waitSettled(workspace, since) {
     const detail = await api(`/workspaces/${workspace}`)
     if (detail.pending) {
       pending = detail.pending
-      // 澄清问题与计划文本也是用户可见内容，一并计入中文检测
+      // Clarification questions and plan text are user-visible and counted as well
       const pendingText = JSON.stringify(pending.questions || pending.plan || {})
       const hits = (pendingText.match(/[\u4e00-\u9fa5]/g) || [])
       checkpointCjk += hits.length

@@ -43,7 +43,7 @@ const meta = computed(() => {
 })
 const fileName = computed(() => (semantic.value.file || '').split(/[\\/]/).pop())
 const generatedAt = computed(() => String(semantic.value.generated_at || '').replace('T', ' ').slice(0, 16))
-// 拼成一行再截断：拆成多个 span 时省略号不会生效，长路径会直接压到操作区下面
+// Join into one line before truncating: split spans break the ellipsis and long paths overlap the actions.
 const semanticText = computed(() => [fileName.value, `${semantic.value.tables} ${t('unit_tables')}`, generatedAt.value]
   .filter(Boolean).join(' · '))
 

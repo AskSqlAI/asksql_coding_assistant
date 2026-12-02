@@ -23,7 +23,7 @@
       <section class="sql-pane">
         <div class="section-title">{{ $t('coder_page_current_sql') }} <span>SQL v{{ current.sql_version }}</span></div>
 
-        <!-- Show diff 入口暂不展示，保留实现以便回滚：
+        <!-- Show-diff entry is hidden for now; the implementation is kept so it can be restored:
         <div v-if="review.active" class="review-bar">
           <span class="rb-count">{{ review.changeActive
             ? $t('coder_review_bar_change', { n: reviewPending })
@@ -183,7 +183,7 @@ const formatSqlText = (text, dialect) => {
   if (!raw.trim()) return raw
   try { return formatSql(raw, { language: formatterLanguage(dialect) }) } catch { return raw }
 }
-// 普通模式的产出自动过一遍格式化；规划模式保留模型原文。
+// Ordinary mode formats the output before display; plan mode keeps the model text verbatim.
 const displaySql = (text, dialect, workspaceMode = mode.value) =>
   (workspaceMode === 'plan' ? String(text ?? '') : formatSqlText(text, dialect))
 const cleanSql = computed(() => displaySql(current.value?.sql?.content || '', current.value?.dialect, current.value?.mode))
@@ -221,7 +221,7 @@ const streamError = computed(() => {
   return (key && te(key)) ? t(key) : stream.error
 })
 
-// ── 模型改动复核：绿/蓝标记条 + 展开详细差异 + 紫条（手改）────────────────────
+// -- Model-change review: green/blue markers, expandable diff, purple bars for user edits --
 const review = reactive({
   active: false, changeActive: false, detailOpen: false, edited: false, editedLines: 0,
   baseContent: '', changeContent: '', baseline: '', blocks: [], decisions: {}
@@ -281,7 +281,7 @@ const syncReview = async (workspace) => {
   await nextTick()
   editorRef.value?.refreshUserMarks()
 }
-// 手改（紫条）在编辑器内部重算，这里只同步复核条与文案
+// User-edit bars are recomputed inside the editor; this only syncs the review bar and its text.
 const refreshLocalReview = () => {
   if (review.changeActive) return
   const baseline = review.baseline
@@ -298,7 +298,7 @@ const loadWorkspace = async (id) => {
   try {
     current.value = await request.get(`/sql_coder/workspaces/${id}`)
     exitReview()
-    // 编辑器里始终是已提交版本；差异由 last_change 重建。
+    // The editor always holds the committed version; the diff is rebuilt from last_change.
     editorSql.value = displaySql(current.value.sql?.content || '', current.value.dialect, current.value.mode)
     validation.value = null
     validationError.value = ''
@@ -393,8 +393,8 @@ const openRegenerate = () => {
   regenerateVisible.value = true
 }
 
-// 重新开始是"同一窗口回到首个问题之前"：先清掉本地视图，再按事件流重建，
-// 否则旧消息和被删掉的草稿会残留在界面上。
+// Start-over returns the window to the state before the first question: clear the local view
+// first, then rebuild from the event stream, otherwise stale messages and deleted drafts linger.
 const runRegenerate = async (action) => {
   if (!current.value || busy.value) return
   const windowId = current.value.id

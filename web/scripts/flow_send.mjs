@@ -1,4 +1,4 @@
-// 真实交互：在编辑页发送一条修改指令，等模型跑完，截图并回报版本变化。
+// Live interaction: send one revision instruction from the editor, wait for the run, then screenshot and report the version change.
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -30,7 +30,7 @@ await page.locator('.send-button').click()
 await page.waitForTimeout(3500)
 await page.screenshot({ path: out.replace('.png', '_live.png') })
 
-// 等模型跑完：发送按钮回到「发送」且没有「处理中」
+// Wait for the run: the send button returns to Send and no busy indicator remains
 await page.waitForFunction(() => {
   const button = document.querySelector('.send-button')
   return button && button.textContent.trim() === '发送' && !document.querySelector('.stop-button')

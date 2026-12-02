@@ -8,15 +8,16 @@ from .helpers import get_ai_name, is_likely_phrase, detect_date_format_from_samp
 from ..serialization import json_default
 
 class DatabaseKnowledgeGenerator:
-    """数据库知识生成器"""
+    """Builder for database knowledge."""
 
     def __init__(self, data: Dict[str, Any], language='chinese', model_name='', model_ai_name='', model_description='', *, parameters=None, diagnostics=None):
         """
-        初始化知识生成器
-        
+        Initialise the knowledge builder.
+
         Args:
-            data: 数据源读取的JSON数据
-            parameters: 原配置的逐实例覆盖；diagnostics: 可选诊断目录
+            data: JSON payload read from the data source
+            parameters: per-instance overrides of the default configuration;
+                diagnostics: optional diagnostics directory
         """
         self.parameters = ExtractionParameters(parameters)
         self.diagnostics = diagnostics
@@ -37,10 +38,10 @@ class DatabaseKnowledgeGenerator:
 
     def generate_knowledge(self) -> Dict[str, Any]:
         """
-            生成数据库知识
-            
+            Generate the knowledge for the database.
+
             Returns:
-                包含所有知识的字典
+                A dictionary containing all generated knowledge.
             """
         result = {'success': True, 'source_type': self.source_type, 'name': self.model_name, 'description': self.model_description, 'ai_context': {'ai_name': self.model_ai_name}, 'tables': {}, 'relationships': {}, 'metrics': {}, 'terms': {}, 'rules': {}}
         for table_name, table_info in self.tables.items():
@@ -55,7 +56,7 @@ class DatabaseKnowledgeGenerator:
         return result
 
     def _analyze_table(self, table_name: str, table_info: Dict) -> Dict[str, Any]:
-        """分析单个表的知识"""
+        """Analyse the knowledge of a single table."""
         table_comment = table_info.get('comment', '')
         columns = table_info.get('columns', [])
         field_knowledge_list = []
@@ -160,34 +161,34 @@ class DatabaseKnowledgeGenerator:
 
     def _detect_enum(self, column_name: str, column_type: str, sample_values: List, unique_count: Optional[int], total_count: Optional[int]) -> Optional[Dict]:
         """
-            识别枚举字段
-            
-            排除规则：
-            1. 排除ID类字段（字段名以id结尾或包含_id）
-            2. 排除时间类型字段
-            3. 排除长文本字段（样本中长度>10的占比>80%）
-            4. 排除长文本关键词字段
-            5. 排除数字序列字段（如序列号、订单号等）
-            6. 排除人名相关字段（如owner等）
-            7. 排除浮点数类型字段
-            8. 样本数<10不判定
-            9. 排除大数字（字符串表示长度>8）
-            10. 排除distinct值>5或<2的情况（枚举值至少2个）
-            
-            判断条件：
-            A. 唯一值<=20 且 唯一值/样本数<=5%
-            B. 字段名含枚举关键词 且 唯一值<=10
-            C. 数值类型枚举（全为小整数0-100范围，唯一值<=10）
-            
+            Detect enum-like columns.
+
+            Exclusion rules:
+            1. Skip identifier columns (name ends with id or contains _id)
+            2. Skip datetime columns
+            3. Skip long-text columns (more than 80% of samples longer than 10 characters)
+            4. Skip long-text keyword columns
+            5. Skip sequence-like columns (serial numbers, order numbers, and similar)
+            6. Skip person-name columns (owner and similar)
+            7. Skip floating-point columns
+            8. Make no decision when the sample has fewer than 10 rows
+            9. Skip large numbers (string representation longer than 8 characters)
+            10. Skip columns with more than 5 or fewer than 2 distinct values
+
+            Decision rules:
+            A. distinct values <= 20 and distinct / sample <= 5%
+            B. column name contains an enum keyword and distinct values <= 10
+            C. numeric enum (all values small integers in 0-100, distinct <= 10)
+
             Args:
-                column_name: 列名
-                column_type: 列类型
-                sample_values: 样本值列表
-                unique_count: 唯一值个数
-                total_count: 总行数
-            
+                column_name: column name
+                column_type: column type
+                sample_values: sampled values
+                unique_count: number of distinct values
+                total_count: total row count
+
             Returns:
-                枚举信息字典，如果识别为枚举则返回
+                Enum metadata when the column is recognised as an enum.
             """
         if column_name in self._enum_columns:
             enum_info = self._enum_columns[column_name]
@@ -300,19 +301,19 @@ class DatabaseKnowledgeGenerator:
 
     def _is_enum_numeric(self, column_type: str, non_null_values: List) -> bool:
         """
-            判断数值类型是否为枚举（状态码）
-            
-            规则：
-            - 全为整数
-            - 唯一值<=10
-            - 最大值<=100（排除大整数如ID号、金额等）
+            Decide whether a numeric column is an enum (status code).
+
+            Rules:
+            - all values are integers
+            - distinct values <= 10
+            - maximum value <= 100 (excludes identifiers and amounts)
             - the type must be INT
-            
+
             Args:
-                non_null_values: 非空值列表
-            
+                non_null_values: non-null sampled values
+
             Returns:
-                是否为数值枚举
+                Whether the column is a numeric enum.
             """
         if not non_null_values:
             return False
@@ -330,17 +331,18 @@ class DatabaseKnowledgeGenerator:
 
     def _strip_common_affixes(self, values: List[str], min_ratio: float=0.6, min_length: int=2) -> Tuple[List[str], str, str]:
         """
-            识别并去除字符串样本数据中的共同前后缀
-            
-            如果样本中60%以上的值都有相同的前缀或后缀，则认为是共同前后缀并去除
-            
+            Detect and strip a common prefix/suffix from string samples.
+
+            A prefix or suffix shared by at least 60% of the samples is treated as common
+            and removed.
+
             Args:
-                values: 字符串值列表
-                min_ratio: 最小共同比例（默认60%）
-                min_length: 最小前后缀长度（默认2个字符）
-            
+                values: string values
+                min_ratio: minimum share of values that must carry the affix (default 60%)
+                min_length: minimum affix length in characters (default 2)
+
             Returns:
-                (处理后的值列表, 去除的前缀, 去除的后缀)
+                (processed values, stripped prefix, stripped suffix)
             """
         if not values or len(values) < 3:
             return (values, '', '')
@@ -386,19 +388,19 @@ class DatabaseKnowledgeGenerator:
 
     def _clean_column_type(self, column_type: str) -> str:
         """
-            清洗列类型字符串
-            
-            处理步骤：
-            1. 去除首尾空格
-            2. 取以空格分隔的第一个元素
-            3. 去掉括号及其内容（如 varchar(255) -> varchar）
-            4. 转为小写
-            
+            Normalise a column type string.
+
+            Steps:
+            1. strip surrounding whitespace
+            2. keep the first space-separated token
+            3. drop parenthesised content (varchar(255) -> varchar)
+            4. lower-case the result
+
             Args:
-                column_type: 原始列类型字符串
-            
+                column_type: raw column type
+
             Returns:
-                清洗后的列类型字符串
+                The normalised column type.
             """
         if not column_type:
             return ''
@@ -426,14 +428,14 @@ class DatabaseKnowledgeGenerator:
             return 'OTHER'
 
     def _is_datetime_type(self, column_type: str) -> bool:
-        """判断是否为时间类型"""
+        """Return whether the column type is a datetime type."""
         for dt_type in self.datetime_config['datetime_types']:
             if dt_type in column_type:
                 return True
         return False
 
     def _calculate_datetime_score(self, column_name: str, column_type: str, column: Dict) -> float:
-        """计算时间列的重要性分数"""
+        """Score the importance of a datetime column."""
         score = 0
         column_name_lower = column_name.lower()
         for keyword in self.datetime_config['preferred_keywords']:
@@ -452,13 +454,13 @@ class DatabaseKnowledgeGenerator:
 
     def _is_display_column(self, column_name: str, column_type: str, sample_values: List) -> bool:
         """
-            判断是否为展示列（is_detail: true）
-            
-            规则：
-            1. 数据类型为长文本（longtext, varchar(>500), blob）
-            2. 平均长度 > 200 且 字段名含描述词
-            3. 平均长度 > 500
-            4. 排除条件：字段名含 id 则不标记
+            Decide whether a column is a detail column (is_detail: true).
+
+            Rules:
+            1. the type is long text (longtext, varchar(>500), blob)
+            2. average length > 200 and the name contains a descriptive keyword
+            3. average length > 500
+            4. exclusion: a name containing "id" is never a detail column
             """
         column_name_lower = column_name.lower()
         for exclude_keyword in self.display_config['exclude_keywords']:
@@ -488,13 +490,13 @@ class DatabaseKnowledgeGenerator:
 
     def _tokenize_column_name(self, column_name: str) -> List[str]:
         """
-            将字段名按下划线或驼峰拆分为词元
-            
+            Split a column name into tokens on underscores or camel-case boundaries.
+
             Args:
-                column_name: 字段名
-            
+                column_name: column name
+
             Returns:
-                词元列表
+                List of tokens.
             """
         if not column_name or len(column_name) <= 1:
             return []
@@ -517,15 +519,15 @@ class DatabaseKnowledgeGenerator:
 
     def _check_implicit_numeric(self, sample_values: List) -> bool:
         """
-            检测字符串字段是否隐式存储数字
-            
-            若样本中超过90%的非空值可以转换为数值，则返回True
-            
+            Detect whether a string column stores numbers implicitly.
+
+            Returns True when more than 90% of the non-null samples parse as numbers.
+
             Args:
-                sample_values: 样本值列表
-            
+                sample_values: sampled values
+
             Returns:
-                是否为隐式数字字符串
+                Whether the column is an implicit numeric string.
             """
         if not sample_values:
             return False
@@ -545,18 +547,18 @@ class DatabaseKnowledgeGenerator:
 
     def _calculate_filter_constraint_score(self, column: Dict, unique_count: Optional[int], total_count: Optional[int]) -> float:
         """
-            计算约束因子得分
-            
-            约束因子 = 基础分 × 选择性系数
-            选择性系数 = min(2, (distinct_count / total_rows) * 10)
-            
+            Compute the constraint factor.
+
+            constraint factor = base score x selectivity coefficient
+            selectivity coefficient = min(2, (distinct_count / total_rows) * 10)
+
             Args:
-                column: 列信息字典
-                unique_count: 唯一值个数
-                total_count: 总行数
-            
+                column: column metadata
+                unique_count: number of distinct values
+                total_count: total row count
+
             Returns:
-                约束因子得分
+                Constraint factor score.
             """
         base_score = 0
         if column.get('primary_key', False):
@@ -578,16 +580,16 @@ class DatabaseKnowledgeGenerator:
 
     def _calculate_filter_data_type_score(self, column_type: str, sample_values: List) -> float:
         """
-            计算数据类型因子得分
-            
-            数据类型因子 = 基础类型分 × 性能系数 + 隐式转换惩罚
-            
+            Compute the data-type factor.
+
+            data-type factor = base type score x performance coefficient + implicit penalty
+
             Args:
-                column_type: 列类型
-                sample_values: 样本值列表
-            
+                column_type: column type
+                sample_values: sampled values
+
             Returns:
-                数据类型因子得分
+                Data-type factor score.
             """
         column_type_lower = column_type.lower()
         type_scores = self.parameters['FILTER_DATA_TYPE_CONFIG']['type_scores']
@@ -641,18 +643,18 @@ class DatabaseKnowledgeGenerator:
 
     def _calculate_filter_cardinality_score(self, unique_count: Optional[int], total_count: Optional[int], column_name: str, tokens: List[str]) -> float:
         """
-            计算基数因子得分
-            
-            基数因子 = 基数分 × 查询模式系数 × 详情惩罚系数
-            
+            Compute the cardinality factor.
+
+            cardinality factor = cardinality score x query-mode coefficient x detail penalty
+
             Args:
-                unique_count: 唯一值个数
-                total_count: 总行数
-                column_name: 列名
-                tokens: 分词结果
-            
+                unique_count: number of distinct values
+                total_count: total row count
+                column_name: column name
+                tokens: tokenised column name
+
             Returns:
-                基数因子得分
+                Cardinality factor score.
             """
         if not total_count or total_count == 0 or (not unique_count):
             return 0
@@ -691,16 +693,16 @@ class DatabaseKnowledgeGenerator:
 
     def _calculate_filter_keyword_score(self, tokens: List[str]) -> float:
         """
-            计算关键词匹配因子得分
-            
-            关键词匹配因子 = 各级别关键词得分累加 + 上下位词奖励
-            得分上限+12，下限-12
-            
+            Compute the keyword-match factor.
+
+            keyword factor = sum of keyword scores by level + synonym bonus
+            The score is capped to the range -12..+12.
+
             Args:
-                tokens: 分词结果
-            
+                tokens: tokenised column name
+
             Returns:
-                关键词匹配因子得分
+                Keyword-match factor score.
             """
         if not tokens:
             return 0
@@ -749,17 +751,17 @@ class DatabaseKnowledgeGenerator:
 
     def _calculate_filter_null_penalty(self, null_count: Optional[int], total_count: Optional[int], column: Dict) -> float:
         """
-            计算空值率惩罚
-            
-            空值率惩罚 = 分段扣分 + 主键额外惩罚 + 可选标记减半
-            
+            Compute the null-ratio penalty.
+
+            null penalty = banded deduction + primary-key penalty, halved for optional fields
+
             Args:
-                null_count: 空值个数
-                total_count: 总行数
-                column: 列信息字典
-            
+                null_count: number of nulls
+                total_count: total row count
+                column: column metadata
+
             Returns:
-                空值率惩罚得分（负值）
+                Null-ratio penalty (a negative score).
             """
         if not total_count or total_count == 0:
             null_rate = 1.0
@@ -783,15 +785,15 @@ class DatabaseKnowledgeGenerator:
 
     def _calculate_filter_length_penalty(self, sample_values: List) -> float:
         """
-            计算平均长度惩罚（仅字符串类型）
-            
-            平均长度惩罚 = min(10, 平均长度 / 100)
-            
+            Compute the average-length penalty (string columns only).
+
+            length penalty = min(10, average length / 100)
+
             Args:
-                sample_values: 样本值列表
-            
+                sample_values: sampled values
+
             Returns:
-                平均长度惩罚得分（负值）
+                Average-length penalty (a negative score).
             """
         if not sample_values:
             return 0
@@ -809,25 +811,26 @@ class DatabaseKnowledgeGenerator:
 
     def _is_filter_column(self, column_name: str, column_type: str, sample_values: List, unique_count: Optional[int], total_count: Optional[int], null_count: Optional[int]=0, column: Dict=None) -> bool:
         """
-            判断是否为筛选列（is_filter: true）
-            
-            综合评分 = 约束因子 + 数据类型因子 + 基数因子 + 关键词匹配因子 + 空值率惩罚 - 平均长度惩罚
-            
-            分类规则：
-            - 筛选列：总分 ≥ 8
-            - 详情列：总分 < 8 且满足详情条件
-            
+            Decide whether a column is a filter column (is_filter: true).
+
+            total score = constraint + data-type + cardinality + keyword + null penalty
+                          - average-length penalty
+
+            Classification:
+            - filter column: total score >= 8
+            - detail column: total score < 8 and the detail conditions hold
+
             Args:
-                column_name: 列名
-                column_type: 列类型
-                sample_values: 样本值列表
-                unique_count: 唯一值个数
-                total_count: 总行数
-                null_count: 空值个数
-                column: 列完整信息
-            
+                column_name: column name
+                column_type: column type
+                sample_values: sampled values
+                unique_count: number of distinct values
+                total_count: total row count
+                null_count: number of nulls
+                column: full column metadata
+
             Returns:
-                是否为筛选列
+                Whether the column is a filter column.
             """
         if column is None:
             column = {'name': column_name, 'type': column_type}
@@ -842,7 +845,7 @@ class DatabaseKnowledgeGenerator:
         return total_score >= self.parameters['FILTER_THRESHOLD']['filter_threshold']
 
     def _get_filter_column_detail(self, column_name: str, column_type: str, sample_values: List, unique_count: Optional[int], total_count: Optional[int], null_count: Optional[int]=0, column: Dict=None) -> Dict[str, Any]:
-        """获取筛选列判断的详细得分信息"""
+        """Return the per-factor score breakdown behind the filter-column decision."""
         if column is None:
             column = {'name': column_name, 'type': column_type}
         tokens = self._tokenize_column_name(column_name)

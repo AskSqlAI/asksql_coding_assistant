@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-#: 分析流程自己的 hook 类型。`run_query` 靠它回答一个问题：这次续跑属于哪条流程。
-#: 漏登记的后果很隐蔽——续跑不报错，而是悄悄退回 legacy 流程（旧的 SQL 生成 + 总结），
-#: 已经审核过的计划和已经跑出来的结果全部作废。新增分析类 hook 必须加进这里。
+#: Hook types owned by the analysis flow. `run_query` uses them to answer one question: which
+#: flow does this resume belong to. Omitting a type here fails silently: the resume does not
+#: error out but quietly falls back to the legacy flow (old SQL generation plus summarisation),
+#: discarding the reviewed plan and every result already produced. Any new analysis hook must
+#: be registered here.
 HOOK_TYPE_ANALYSIS_PLAN_REVIEW = "analysis_plan_review"
 HOOK_TYPE_ANALYSIS_CLARIFICATION = "analysis_clarification"
 HOOK_TYPE_ANALYSIS_STEP_REVIEW = "analysis_step_review"

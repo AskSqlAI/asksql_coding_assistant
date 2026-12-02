@@ -1,96 +1,97 @@
 # -*- coding: utf-8 -*-
 """
-数据库知识发现配置参数
+Configuration values for database knowledge discovery.
 
-本配置文件包含枚举值识别、筛选列判断、展示列判断、时间列判断等相关配置参数。
-每个配置项都附带详细说明，便于开发和维护人员理解各参数的作用。
+This module holds the thresholds used for enum detection, filter-column scoring,
+detail-column detection and datetime-column detection. Each group is documented
+below so that maintainers can see what a parameter changes.
 
-## 配置项说明
+## Parameter groups
 
-### 1. ENUM_CONFIG - 枚举值识别配置
-    - max_unique_values: 枚举判断的最大唯一值数量（条件A）
-    - max_unique_ratio: 枚举判断的最大唯一值占比（条件A）
-    - enum_keywords: 枚举字段名关键词列表（条件B）
-    - max_keyword_unique_values: 含关键词字段的最大唯一值数量（条件B）
-    - max_distinct_values: 枚举值的最大个数限制
-    - person_name_keywords: 人名相关关键词（排除列表）
-    - sample_size: 样本数据采集数量
-    - long_text_length_threshold: 长文本长度阈值（超过此长度视为长文本）
-    - long_text_ratio_threshold: 长文本占比阈值（超过此比例触发前后缀处理）
+### 1. ENUM_CONFIG - enum detection
+    - max_unique_values: maximum distinct values for the cardinality rule (condition A)
+    - max_unique_ratio: maximum distinct ratio for the cardinality rule (condition A)
+    - enum_keywords: field-name keywords that mark an enum (condition B)
+    - max_keyword_unique_values: maximum distinct values for keyword fields (condition B)
+    - max_distinct_values: hard cap on the number of enum values
+    - person_name_keywords: person-name keywords (exclusion list)
+    - sample_size: number of sampled rows
+    - long_text_length_threshold: length above which a value counts as long text
+    - long_text_ratio_threshold: ratio of long values that triggers prefix/suffix handling
 
-### 2. DISPLAY_CONFIG - 展示列(详情列)判断配置
-    - long_text_types: 长文本数据类型列表
-    - varchar_threshold: varchar类型长度阈值（超过此长度视为长文本）
-    - description_keywords: 描述性关键词列表（含此关键词时降低长度要求）
-    - exclude_keywords: 排除关键词列表（含此关键词不判定为详情列）
-    - avg_length_threshold_with_keyword: 含描述关键词时的平均长度阈值
-    - avg_length_threshold_unconditional: 无条件平均长度阈值
+### 2. DISPLAY_CONFIG - detail-column detection
+    - long_text_types: data types treated as long text
+    - varchar_threshold: varchar length above which the column counts as long text
+    - description_keywords: descriptive keywords that relax the length requirement
+    - exclude_keywords: keywords that disqualify a column as a detail column
+    - avg_length_threshold_with_keyword: average-length threshold when a description keyword matches
+    - avg_length_threshold_unconditional: average-length threshold without keywords
 
-### 3. FILTER_CONFIG - 筛选列基础配置
-    - cardinality_threshold: 基数阈值（用于判断字段是否适合筛选）
-    - filter_keywords: 筛选列关键词列表
-    - numeric_types: 数值类型列表
+### 3. FILTER_CONFIG - base filter-column settings
+    - cardinality_threshold: cardinality threshold for filter suitability
+    - filter_keywords: filter-column keywords
+    - numeric_types: numeric data types
 
-### 4. DATETIME_CONFIG - 时间列判断配置
-    - datetime_types: 时间类型列表
-    - datetime_keywords: 时间字段关键词列表
-    - preferred_keywords: 优先时间字段关键词列表
+### 4. DATETIME_CONFIG - datetime-column detection
+    - datetime_types: datetime data types
+    - datetime_keywords: datetime field keywords
+    - preferred_keywords: keywords that make a datetime column preferred
 
-### 5. SAMPLE_CONFIG - 样本采集配置
-    - default_sample_size: 默认样本大小
-    - max_sample_size: 最大样本大小
+### 5. SAMPLE_CONFIG - sampling
+    - default_sample_size: default sample size
+    - max_sample_size: maximum sample size
 
-### 6. CONSTRAINT_CONFIG - 约束因子配置
-    约束因子 = 基础分 × 选择性系数
-    - primary_key: 主键基础分
-    - foreign_key: 外键基础分
-    - unique_key: 唯一键基础分
-    - index: 索引基础分
-    - no_index: 无索引基础分
+### 6. CONSTRAINT_CONFIG - constraint factor
+    constraint factor = base score x selectivity coefficient
+    - primary_key: base score for a primary key
+    - foreign_key: base score for a foreign key
+    - unique_key: base score for a unique key
+    - index: base score for an indexed column
+    - no_index: base score for an unindexed column
 
-### 7. FILTER_DATA_TYPE_CONFIG - 数据类型因子配置
-    数据类型因子 = 基础类型分 × 性能系数 + 隐式转换惩罚
-    - type_scores: 各数据类型的基础分配置
-    - performance_coefficient: 各类型性能系数
-    - implicit_numeric_penalty: 隐式数字惩罚分
-    - varchar_threshold: varchar长度阈值（用于判断是否为长文本）
+### 7. FILTER_DATA_TYPE_CONFIG - data-type factor
+    data-type factor = base type score x performance coefficient + implicit-conversion penalty
+    - type_scores: base score per data type
+    - performance_coefficient: performance coefficient per type
+    - implicit_numeric_penalty: penalty for implicit numeric conversion
+    - varchar_threshold: varchar length threshold used to detect long text
 
-### 8. CARDINALITY_CONFIG - 基数因子配置
-    基数因子 = 基数分 × 查询模式系数 × 详情惩罚系数
-    - selectivity_thresholds: 选择性阈值（high/low）
-    - cardinality_scores: 基数分配置
-    - query_mode_coefficients: 查询模式系数配置
-    - detail_penalty_coefficient: 详情惩罚系数
-    - small_sample_threshold: 小样本阈值
-    - small_sample_high_threshold: 小样本高选择性阈值
+### 8. CARDINALITY_CONFIG - cardinality factor
+    cardinality factor = cardinality score x query-mode coefficient x detail penalty
+    - selectivity_thresholds: selectivity thresholds (high/low)
+    - cardinality_scores: score per cardinality bucket
+    - query_mode_coefficients: coefficient per query mode
+    - detail_penalty_coefficient: penalty for detail columns
+    - small_sample_threshold: small-sample threshold
+    - small_sample_high_threshold: high-selectivity threshold for small samples
 
-### 9. FILTER_KEYWORD_CONFIG - 关键词因子配置
-    关键词匹配因子 = 分词后匹配得分 + 同义词加分 - 详情惩罚
-    - level1_filter: 一级筛选关键词（高相关性）
-    - level2_filter: 二级筛选关键词（中等相关性）
-    - level3_filter: 三级筛选关键词（低相关性）
-    - detail: 详情列关键词
-    - strong_detail: 强详情列关键词
-    - synonyms: 同义词配置
-    - bonus_score: 同义词加分
-    - score_limits: 得分限制
+### 9. FILTER_KEYWORD_CONFIG - keyword factor
+    keyword factor = token match score + synonym bonus - detail penalty
+    - level1_filter: primary filter keywords (high relevance)
+    - level2_filter: secondary filter keywords (medium relevance)
+    - level3_filter: tertiary filter keywords (low relevance)
+    - detail: detail-column keywords
+    - strong_detail: strong detail-column keywords
+    - synonyms: synonym table
+    - bonus_score: synonym bonus
+    - score_limits: score caps
 
-### 10. NULL_PENALTY_CONFIG - 空值惩罚配置
-    空值率惩罚 = 根据空值率区间确定惩罚分
-    - penalty_thresholds: 空值率与惩罚分对应关系
-    - primary_key_penalty: 主键额外惩罚
-    - optional_keywords: 可选字段关键词
+### 10. NULL_PENALTY_CONFIG - null penalty
+    null penalty = penalty score derived from the null ratio
+    - penalty_thresholds: null-ratio to penalty mapping
+    - primary_key_penalty: extra penalty for primary keys
+    - optional_keywords: keywords for optional fields
 
-### 11. FILTER_LENGTH_PENALTY_CONFIG - 长度惩罚配置
-    长度惩罚 = min(10, 平均长度 / 100)
-    - penalty_per_100_chars: 每100字符惩罚分
-    - max_penalty: 最大惩罚分
+### 11. FILTER_LENGTH_PENALTY_CONFIG - length penalty
+    length penalty = min(10, average length / 100)
+    - penalty_per_100_chars: penalty per 100 characters
+    - max_penalty: maximum penalty
 
-### 12. FILTER_THRESHOLD - 筛选列判断阈值配置
-    综合评分 = 约束因子 + 数据类型因子 + 基数因子 + 关键词匹配因子 + 空值率惩罚 - 平均长度惩罚
-    筛选列判定：总分 ≥ 阈值
-    - filter_threshold: 筛选列判定阈值
-    - detail_conditions: 详情列判定条件
+### 12. FILTER_THRESHOLD - filter-column decision
+    total score = constraint + data type + cardinality + keyword + null penalty - length penalty
+    A column is a filter column when total score >= threshold.
+    - filter_threshold: decision threshold
+    - detail_conditions: conditions for detail columns
 """
 
 ENUM_CONFIG = {

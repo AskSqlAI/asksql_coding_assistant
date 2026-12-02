@@ -1,4 +1,4 @@
-// 真实交互：回答澄清卡片（每题选第一个选项），提交后等模型跑完。
+// Live interaction: answer the clarification card (first option per question), then wait for the run.
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -23,7 +23,7 @@ if (!(await page.locator('.clarify-card').count())) {
   process.exit(0)
 }
 
-// 逐题选第一个可选项（跳过「其他补充」），直到「确认并继续」可用
+// Pick the first option of each question (skipping the free-text choice) until Confirm is enabled.
 for (let round = 0; round < 8; round += 1) {
   const submit = page.locator('.cc-foot .primary')
   if (await submit.isEnabled()) break

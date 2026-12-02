@@ -2,10 +2,10 @@ const WIDTH = 980
 const HEIGHT = 880
 
 /**
- * 数据结构独立页。
+ * Standalone data-structure page.
  *
- * 与 kpy 一致：新开窗口、不带图标栏。区别是窗口名带 sourceId —— 语义文件有多个，
- * 不带 source 会让第二个库把第一个库的窗口顶掉。
+ * Like kpy: open a new window without the rail. The difference is the sourceId in the window name:
+ * without it a second database would replace the first database's window.
  */
 export const openStructureWindow = (sourceId = '') => {
   const left = Math.max(0, (window.screen.availWidth - WIDTH) / 2)

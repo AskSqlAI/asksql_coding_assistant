@@ -1,4 +1,4 @@
-// 截图脚本：用参考项目已安装的 Playwright（同一台机器、同一浏览器版本）抓真实页面。
+// Screenshot script: capture real pages with the Playwright already installed by the reference project.
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'

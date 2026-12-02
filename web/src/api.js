@@ -1,12 +1,22 @@
+import i18n from './i18n.js'
+
 const BASE = '/ask'
+
+// The backend returns an error code plus an English fallback; the UI language decides the text.
+const errorText = (code, fallback) => {
+  const key = code ? `api_err_${code}` : ''
+  return key && i18n.global.te(key) ? i18n.global.t(key) : (fallback || i18n.global.t('request_failed'))
+}
 
 const parse = async (response) => {
   const text = await response.text()
   let payload = null
   try { payload = text ? JSON.parse(text) : null } catch { payload = null }
   if (!response.ok) {
-    const error = new Error(payload?.error || response.statusText || '请求失败')
+    const code = payload?.error_code || ''
+    const error = new Error(errorText(code, payload?.error || response.statusText))
     error.status = response.status
+    error.code = code
     throw error
   }
   return payload
@@ -23,7 +33,7 @@ export const request = {
   del: (path) => fetch(`${BASE}${path}`, { method: 'DELETE' }).then(parse)
 }
 
-// POST + SSE：同一个连接先收事件流，结束后关闭。
+// POST + SSE: one connection streams events and is closed when the stream ends.
 export const streamRequest = async (path, body, onEvent, signal) => {
   const response = await fetch(`${BASE}${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -32,7 +42,7 @@ export const streamRequest = async (path, body, onEvent, signal) => {
   if (!response.ok) {
     const text = await response.text()
     let message = text || response.statusText
-    try { message = JSON.parse(text).error || message } catch { /* 保留原文 */ }
+    try { message = JSON.parse(text).error || message } catch { /* keep the original text */ }
     throw new Error(message)
   }
   const reader = response.body.getReader()

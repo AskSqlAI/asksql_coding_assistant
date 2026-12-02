@@ -2,7 +2,7 @@ import { createI18n } from 'vue-i18n'
 import enUS from './locales/en-US.json'
 import zhCN from './locales/zh-CN.json'
 
-// 文案键取自参考项目，中英两版一一对应；界面默认英文，选择结果记在 localStorage。
+// Keys mirror the reference project with one-to-one EN/ZH entries; the UI defaults to English and stores the choice in localStorage.
 export const LOCALES = [
   { value: 'en-US', label: 'EN' },
   { value: 'zh-CN', label: '中文' }

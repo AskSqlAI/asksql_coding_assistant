@@ -1,4 +1,4 @@
-// 面板与弹窗截图：复核差异、历史版本、新增对话、验证结果。
+// Panel and dialog screenshots: review diff, version history, new session, validation results.
 import { createRequire } from 'node:module'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -21,7 +21,7 @@ const report = {}
 report.reviewBar = await page.locator('.review-bar').count() ? (await page.textContent('.review-bar')).replace(/\s+/g, ' ').trim() : null
 await page.screenshot({ path: `${dir}/05_workspace_committed.png` })
 
-// 展开差异
+// Expand the diff
 if (await page.locator('.review-bar button').count()) {
   const buttons = page.locator('.review-bar .rb-mini')
   const last = buttons.nth(await buttons.count() - 1)
@@ -33,7 +33,7 @@ if (await page.locator('.review-bar button').count()) {
   await page.waitForTimeout(400)
 }
 
-// 验证查询（真实数据库）
+// Validate the query against the real database
 await page.locator('.sql-tools button', { hasText: '验证查询' }).click()
 await page.waitForTimeout(1000)
 await page.waitForFunction(() => !document.querySelector('.sql-tools button')?.textContent.includes('验证中'), null, { timeout: 90000 })
@@ -42,7 +42,7 @@ report.rows = await page.locator('.sql-debug-table tbody tr').count()
 report.verification = (await page.textContent('.section-title span')).trim()
 await page.screenshot({ path: `${dir}/07_validate_real_db.png` })
 
-// 历史版本
+// Version history
 await page.locator('.header-actions button', { hasText: '历史' }).click()
 await page.waitForTimeout(1500)
 report.historyOptions = await page.locator('.n-base-selection').count()
@@ -51,7 +51,7 @@ await page.screenshot({ path: `${dir}/08_history_modal.png` })
 await page.keyboard.press('Escape')
 await page.waitForTimeout(500)
 
-// 新增对话
+// New session
 await page.locator('.header-actions button', { hasText: '新增对话' }).click()
 await page.waitForTimeout(800)
 await page.screenshot({ path: `${dir}/09_create_modal.png` })

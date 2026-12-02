@@ -1,5 +1,5 @@
-// 事件流状态机：把桥接层转发的事件收成「消息 + 步骤 + 等待点」。
-// 事件名与字段沿用参考界面的约定，界面才能按同一套逻辑渲染。
+// Event-stream state machine: fold bridge events into messages, steps and pending checkpoints.
+// Event names and fields follow the reference contract so the UI renders them with the same logic.
 export const MAX_HISTORY_MESSAGES = 200
 export const MAX_HISTORY_STEPS = 40
 

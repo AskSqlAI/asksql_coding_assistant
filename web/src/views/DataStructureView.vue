@@ -113,7 +113,7 @@ const rows = ref([])
 const rowColumns = ref([])
 const rowsLoading = ref(false)
 const rowsError = ref('')
-// 看过的表不再请求：预览是同一份语义文件下的静态切片，来回切不该反复连库。
+// Tables already opened are not fetched again: the preview is a static slice of one semantic file, so switching back must not reconnect.
 const rowsCache = new Map()
 
 const clampSizes = () => {

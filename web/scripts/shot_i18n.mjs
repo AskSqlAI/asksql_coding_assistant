@@ -1,4 +1,4 @@
-// 双语界面与提示浮层的截图：默认英文 → 悬停规划按钮 → 切中文再截。
+// Screenshots of both UI languages and the tooltip: English by default, hover Plan, switch to Chinese, capture again.
 import { createRequire } from 'node:module'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -25,7 +25,7 @@ const report = {
   modeLabels: await page.evaluate(() => [...document.querySelectorAll('.mode-seg button')].map((b) => b.textContent.trim()))
 }
 
-// 悬停「规划 / Plan」，检查提示是否完整可读（此前被面板裁切）
+// Hover Plan and check the tooltip is fully readable (it used to be clipped by the panel)
 const planButton = page.locator('.mode-seg button').last()
 await planButton.hover()
 await page.waitForTimeout(700)
@@ -35,7 +35,7 @@ report.tooltipText = report.tooltipVisible ? (await tip.innerText()).replace(/\s
 report.tooltipBox = report.tooltipVisible ? await tip.boundingBox() : null
 await page.screenshot({ path: `${dir}/10_tooltip_en.png` })
 
-// 切中文
+// Switch to Chinese
 await page.locator('.lang-switch button', { hasText: '中文' }).click()
 await page.waitForTimeout(600)
 report.afterSwitch = {

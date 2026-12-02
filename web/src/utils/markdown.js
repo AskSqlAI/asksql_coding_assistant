@@ -1,4 +1,4 @@
-// 聊天区 Markdown 渲染：单例解析器 + 结果缓存（与参考界面同一份实现）。
+// Markdown rendering for the chat pane: one parser instance plus a result cache (same implementation as the reference UI).
 import MarkdownIt from 'markdown-it'
 import i18n from '@/i18n.js'
 

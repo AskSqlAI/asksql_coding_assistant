@@ -134,7 +134,7 @@ const applyDetail = () => {
   applyReviewMarks()
 }
 
-// 紫条：每次按「基准 vs 当前文档」重算，撤掉手改后标记随之消失。
+// Purple bars: recomputed from (baseline vs current document) on every change; undoing an edit clears them.
 const refreshUserMarks = () => {
   const current = view.value
   if (!current) return
@@ -243,7 +243,7 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 行号左侧的标记条：模型改动（绿/蓝/红）与手动编辑（紫）并排 */
+/* Marker bar left of the line numbers: model changes (green/blue/red) beside user edits (purple) */
 .cm-reviewBarWrap { position: absolute; left: 0; top: 0; bottom: 0; display: flex; gap: 2px; }
 .cm-reviewBar { width: 3px; height: 100%; }
 .cm-reviewBar.insert { background: #1a9e6a; }

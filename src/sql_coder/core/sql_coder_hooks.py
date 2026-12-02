@@ -109,7 +109,7 @@ class CoderPlanReviewHook(CoderHook):
         ctx.phase = "awaiting_plan_review"
         await self.session.emit("plan.published", {"plan_ref": f"plan_v{ctx.plan_version}",
             "version":ctx.plan_version, "checkpoint_id":checkpoint["hook_id"],
-            "origin":checkpoint["origin"], "status":"待审核"})
+            "origin":checkpoint["origin"], "status":"pending_review"})
         await self.session.emit("message.end", {"message_id": observation["message_id"],
                                 "work_record": {"kind": "plan", "version": ctx.plan_version}})
 

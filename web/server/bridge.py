@@ -102,7 +102,7 @@ class Bridge:
         retry in a moment.
         """
         if not RUN_LOCK.acquire(blocking=False):
-            raise settings.SettingsError("有正在执行的任务，完成后再保存", code="RUN_IN_PROGRESS", status=409)
+            raise settings.SettingsError("A task is running; save after it finishes", code="RUN_IN_PROGRESS", status=409)
         try:
             yield
         finally:
@@ -193,7 +193,7 @@ class Bridge:
             document = settings.read_document(self.config_path)
             entry = settings.connection_entries(document).get(source_id)
             if entry is None:
-                raise settings.SettingsError("连接不存在", code="CONNECTION_NOT_FOUND", status=404)
+                raise settings.SettingsError("Connection not found", code="CONNECTION_NOT_FOUND", status=404)
             used = self.sessions_using(source_id)
             if used:
                 # Historical workspaces point at this source_id; removing it would make them
@@ -221,7 +221,7 @@ class Bridge:
         if source_id:
             entry = settings.connection_entries(document).get(source_id)
             if entry is None:
-                raise settings.SettingsError("连接不存在", code="CONNECTION_NOT_FOUND", status=404)
+                raise settings.SettingsError("Connection not found", code="CONNECTION_NOT_FOUND", status=404)
         else:
             payload = self._absolute_path(payload)
             stored = (settings.connection_entries(document).get(payload.get("source_id"))
@@ -244,7 +244,7 @@ class Bridge:
     def _semantic_model(self, source_id):
         path = self.semantics.get(source_id)
         if not path:
-            raise settings.SettingsError("语义文件不存在", code="SEMANTIC_NOT_FOUND", status=404)
+            raise settings.SettingsError("Semantic file not found", code="SEMANTIC_NOT_FOUND", status=404)
         document = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
         return Path(path), document.get("semantic_model") or {}
 
@@ -297,7 +297,7 @@ class Bridge:
                 full = name
                 break
         if not full:
-            raise settings.SettingsError("表不在语义文件中", code="TABLE_NOT_FOUND", status=404)
+            raise settings.SettingsError("Table is not present in the semantic file", code="TABLE_NOT_FOUND", status=404)
         try:
             count = max(1, min(int(limit or 10), 50))
         except (TypeError, ValueError):
@@ -315,12 +315,12 @@ class Bridge:
         lock = self.scan_locks.setdefault(source_id, threading.Lock())
         if not lock.acquire(blocking=False):
             write({"type": "scan.error", "error_code": "SCAN_IN_PROGRESS",
-                   "message": "这个连接正在生成，请稍候"})
+                   "message": "This connection is being scanned; try again shortly"})
             return
         try:
             entry = settings.connection_entries(settings.read_document(self.config_path)).get(source_id)
             if entry is None:
-                write({"type": "scan.error", "error_code": "CONNECTION_NOT_FOUND", "message": "连接不存在"})
+                write({"type": "scan.error", "error_code": "CONNECTION_NOT_FOUND", "message": "Connection not found"})
                 return
             body = body or {}
             document = scan(self.config, database=source_id,
@@ -414,7 +414,8 @@ class Bridge:
         return [run["id"] for run in sorted(runs, key=lambda r: (r.get("started_at") or "", r["id"]))]
 
     def event_index(self, session_id):
-        """一次扫描事件表：run 的首条指令、每条消息的正文与 temporary 标记、按 run 的步骤。"""
+        """Single pass over the event table: each run's first instruction, message bodies with
+        their temporary flag, and the steps recorded per run."""
         instructions, messages, steps = {}, {}, {}
         reasoning = {}
         mine = set(self.run_ids(session_id))
@@ -461,7 +462,8 @@ class Bridge:
             role = item.get("role", "assistant")
             content = item.get("content", "")
             if role == "user":
-                # 优先按指令原文对齐 run；对不上再顺延，避免失败轮把后续轮次整体挪位
+                # Align runs by the exact instruction first and advance from there; matching loosely
+                # would shift every later round after a failed one.
                 matched = next((run_id for run_id in run_ids[cursor:]
                                 if by_instruction.get(run_id) == content.strip()), None)
                 if matched:
@@ -516,12 +518,12 @@ class Bridge:
         name = (body.get("name") or "").strip()
         source_id = body.get("source_id")
         if not name:
-            raise ValueError("请填写名称")
+            raise settings.SettingsError("Name is required", code="NAME_REQUIRED")
         if not source_id:
-            raise ValueError("请选择数据主题")
+            raise settings.SettingsError("Select a data subject", code="SUBJECT_REQUIRED")
         semantic = self.semantics.get(source_id)
         if not semantic:
-            raise ValueError(f"数据库 {source_id} 没有对应的语义文件")
+            raise settings.SettingsError(f"Database {source_id} has no semantic file", code="SEMANTIC_NOT_FOUND", status=404)
         payload = {"semantic_file": semantic, "window_name": name,
                    "mode": body.get("mode") or "ordinary", "coding_profile": "general"}
         if body.get("language"):
@@ -551,7 +553,7 @@ class Bridge:
         with self.app.workspace.lock(session_id):
             for run in self.app.workspace.rows("run"):
                 if run["session_id"] == session_id and run["status"] == "running":
-                    raise ValueError("工作区正在运行，先停止再删除")
+                    raise settings.SettingsError("The workspace is running; stop it before deleting", code="RUN_IN_PROGRESS", status=409)
             with self.app.workspace.transaction() as db:
                 doomed = []
                 for kind, key, data in db.execute("SELECT kind,id,data FROM records").fetchall():
@@ -694,8 +696,9 @@ class Bridge:
         with self.app.workspace.lock(session["id"]):
             session = self.app.workspace.get("session", session["id"])
             if mode and mode != session.get("mode"):
-                # 后端执行时读的是持久化上下文里的 mode；没有待决事项时清空上下文，
-                # 让下一轮按新 mode 重新构建（current_sql 由版本号自动恢复）。
+                # Execution reads the mode from the persisted context; drop that context when
+                # nothing is pending so the next round rebuilds under the new mode (current_sql
+                # is recovered from its version number).
                 session["mode"] = mode
                 if not session.get("pending"):
                     session["context"] = None
@@ -727,7 +730,7 @@ class Bridge:
                 return ({"action": "answer", "submission_id": new_id("submission"),
                          "session_id": session["id"], "checkpoint_id": pending["hook_id"],
                          "answers": body.get("clarification_answers") or []}, "resume")
-            raise ValueError("当前存在待处理决定，请先回答或取消")
+            raise settings.SettingsError("A decision is pending; answer or cancel it first", code="PENDING_DECISION", status=409)
         request = {"request_id": new_id("request"), "session_id": session["id"],
                    "instruction": content, "request_intent": body.get("request_intent") or "auto"}
         for key in ("mode", "coding_profile"):
@@ -815,7 +818,7 @@ def make_handler(bridge, dist):
 
         def route(self, method):
             parsed = urlparse(self.path)
-            # 路由段里的中文名与空格到达时是百分号编码，先解码再匹配工作区 id。
+            # Workspace ids arrive percent-encoded (spaces, non-ASCII names); decode before matching.
             path = unquote(parsed.path)
             query = parse_qs(parsed.query)
             try:
@@ -897,7 +900,7 @@ def make_handler(bridge, dist):
             except settings.SettingsError as error:
                 return self.send_json({"error": str(error), "error_code": error.code}, error.status)
             except KeyError as error:
-                return self.send_json({"error": f"工作区不存在：{error}"}, 404)
+                return self.send_json({"error": f"Workspace not found: {error}"}, 404)
             except Exception as error:
                 traceback.print_exc()
                 return self.send_json({"error": str(error)}, 400)
@@ -930,7 +933,7 @@ def make_handler(bridge, dist):
 
         def serve_static(self, path):
             if not dist.exists():
-                return self.send_json({"error": "前端尚未构建，请运行 npm run dev"}, 404)
+                return self.send_json({"error": "The frontend has not been built; run npm run build"}, 404)
             target = (dist / ("index.html" if path in ("/", "") else path.lstrip("/"))).resolve()
             if not str(target).startswith(str(dist.resolve())) or not target.exists():
                 target = dist / "index.html"

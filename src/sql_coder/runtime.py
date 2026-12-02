@@ -32,9 +32,9 @@ def read_text(path):
         return stream.read()
 
 
-def window_name(value):
+def window_name(value, language="english"):
     if value is None:
-        return "未命名"
+        return i18n.t("window_unnamed", language)
     if not isinstance(value,str) or not value:
         raise ContractError("Window name must be a nonempty single directory name")
     if value in (".","..") or any(c in value for c in '/\\:*?"<>|') or any(ord(c)<32 for c in value):
@@ -100,7 +100,7 @@ class CoderApplication:
 
     def persist_identity(self, value, name=None):
         if name is None:
-            name=window_name(None)
+            name=window_name(None, (value or {}).get("language", "english"))
         else:
             name=window_name(name)
             if any(window["name"]==name for window in self.workspace.rows("window")):
@@ -614,7 +614,7 @@ class CoderApplication:
                     elif kind == "plan" and revision.get("origin", "generated") != "restore":
                         if not any(e["type"] == "plan.published" and e["payload"]["plan_ref"] == revision["reference_id"] for e in events):
                             self.workspace.event(run_id,"plan.published",{"plan_ref":revision["reference_id"],"version":version,
-                                "checkpoint_id":session["pending"]["hook_id"],"origin":revision.get("origin", "generated"),"status":"待审核"})
+                                "checkpoint_id":session["pending"]["hook_id"],"origin":revision.get("origin", "generated"),"status":"pending_review"})
                 session["context"]=context
                 self.workspace.put("session",session["id"],session)
             if run["status"]=="running":
