@@ -588,5 +588,13 @@
   "api_err_NAME_REQUIRED": "请填写名称",
   "api_err_SUBJECT_REQUIRED": "请选择数据主题",
   "api_err_PENDING_DECISION": "当前存在待处理的确认项，请先回答或取消",
-  "api_err_WORKSPACE_NOT_FOUND": "工作区不存在"
+  "api_err_WORKSPACE_NOT_FOUND": "工作区不存在",
+  "rail_manual": "手册",
+  "rail_project": "项目",
+  "rail_manual_title": "使用说明",
+  "rail_manual_body": "从模型服务、数据库连接、语义文件到工作区、对话与 SQL 调试，逐项操作与界面截图。",
+  "rail_manual_link": "打开 Web 界面手册 ↗",
+  "rail_project_title": "SQL Coder · 开源项目",
+  "rail_project_body": "遇到问题、或想要某个能力，欢迎在 GitHub 提 Issue。如果它替你省下了时间，加一个 Star 是最好的支持。",
+  "rail_project_link": "去 GitHub 加 Star ↗"
 }
