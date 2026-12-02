@@ -8,7 +8,7 @@
 
 <sub>Topics: text-to-sql · nl2sql · text2sql · natural-language-to-sql · sql · sql-generator · sql-agent · sql-debugger · sql-debugger-harness · ai-agent · llm · semantic-layer · mysql · data-analysis · cli · python · openai · deepseek · self-hosted · vue</sub>
 
-**[快速开始](#快速开始)** · **[Web 界面](#web-界面)** · **[Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[常见问题](#常见问题)**
+**[用本地 agent 安装](#用本地-agent-安装)** · **[快速开始](#快速开始)** · **[Web 界面](#web-界面)** · **[Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[常见问题](#常见问题)**
 
 English version: [README.md](README.md)
 
@@ -18,6 +18,28 @@ English version: [README.md](README.md)
 
 > [!NOTE]
 > 系统完全本地运行，不依赖第三方托管服务。除配置中声明的模型端点与数据库外，不产生其他出站请求。
+
+## 用本地 agent 安装
+
+下面这段文字是给本地编码 agent 的完整指令。复制到 Claude Code、Codex、Cursor、WorkBuddy 或任何能执行 shell 命令的 agent 中运行即可，不需要再补充上下文——仓库地址、解释器版本、`[mysql]` 依赖与验证方式都写在里面。
+
+```text
+在本机安装 SQL Coder CLI 并验证安装。
+
+1. 克隆 https://github.com/AskSqlAI/asksql_coding_assistant.git 并进入该目录。
+2. 用 Python 3.11 或更高版本在 .venv 下创建虚拟环境，并激活它。
+3. 执行：pip install -e ".[mysql]"
+4. 执行：coder --version
+   应输出 sql-coder-cli 0.2.0。若入口脚本不在 PATH，改用
+   .venv/bin/python -m sql_coder --version（Windows 为 .venv\Scripts\python）。
+
+约束：不要装进系统解释器；不要创建或修改运行配置；不要连接任何数据库；不要执行
+coder scan 或 coder run。
+
+完成后报告：虚拟环境路径、版本检查的原样输出，以及任何报错原文，不要转述或概括。
+```
+
+agent 执行到验证即止。配置模型端点与数据库是另一件事，见[快速开始](#快速开始)，或直接在 [Web 界面](#web-界面)中完成。
 
 ## 为什么需要它
 

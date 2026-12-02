@@ -8,7 +8,7 @@ Text-to-SQL agent that turns questions into reviewable, executable and auditable
 
 <sub>Topics: text-to-sql · nl2sql · text2sql · natural-language-to-sql · sql · sql-generator · sql-agent · sql-debugger · sql-debugger-harness · ai-agent · llm · semantic-layer · mysql · data-analysis · cli · python · openai · deepseek · self-hosted · vue</sub>
 
-**[Quick start](#quick-start)** · **[Web interface](#web-interface)** · **[Web interface guide](web/docs/web-interface-guide.md)** · **[Model endpoints](#model-endpoints-url-protocol-and-templates)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[FAQ](#faq)**
+**[Install with an agent](#install-with-an-agent)** · **[Quick start](#quick-start)** · **[Web interface](#web-interface)** · **[Web interface guide](web/docs/web-interface-guide.md)** · **[Model endpoints](#model-endpoints-url-protocol-and-templates)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[FAQ](#faq)**
 
 Chinese version: [README.ch.md](README.ch.md)
 
@@ -18,6 +18,29 @@ Each run keeps the query plan, the clarification exchange and the debug evidence
 
 > [!NOTE]
 > The system runs entirely locally and depends on no hosted service. Apart from the model endpoint and the database declared in configuration, it issues no outbound requests.
+
+## Install with an agent
+
+The paragraph below is a complete instruction for a local coding agent. Copy it into Claude Code, Codex, Cursor, WorkBuddy or any agent that can run shell commands and let it run: the agent performs the installation itself. No further context is required, because the paragraph names the repository, the interpreter, the `[mysql]` extra and the verification step.
+
+```text
+Install SQL Coder CLI on this machine and verify the installation.
+
+1. Clone https://github.com/AskSqlAI/asksql_coding_assistant.git and enter the directory.
+2. Create a virtual environment with Python 3.11 or newer in .venv, and activate it.
+3. Run: pip install -e ".[mysql]"
+4. Run: coder --version
+   It must print sql-coder-cli 0.2.0. If the entry point is not on PATH, run
+   .venv/bin/python -m sql_coder --version instead (.venv\Scripts\python on Windows).
+
+Constraints: do not install into the system interpreter; do not create or edit a runtime
+configuration; do not connect to a database; do not run coder scan or coder run.
+
+When finished, report the virtual-environment path, the exact output of the version check, and
+any error message verbatim, without summarising it.
+```
+
+The agent stops after verification. Configuring a model endpoint and a database is a separate step, described under [Quick start](#quick-start) or performed in the [web interface](#web-interface).
 
 ## Why it exists
 
