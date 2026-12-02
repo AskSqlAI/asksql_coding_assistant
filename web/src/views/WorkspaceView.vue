@@ -333,8 +333,13 @@ const syncMetadata = async () => {
   await syncReview(current.value)
 }
 
-const saveEditedSql = async () => {
-  if (!dirty.value) return
+const saveEditedSql = async (alignSelection = false) => {
+  if (!current.value) return
+  // The editor holds the formatted text, the version store may hold the raw one. A selection is
+  // reported in editor coordinates, so a scoped debug first commits the editor text as it stands;
+  // an unscoped run needs no extra version.
+  const needsAlign = alignSelection && editorSql.value !== (current.value.sql?.content || '')
+  if (!dirty.value && !needsAlign) return
   saving.value = true
   try {
     const updated = await request.put(`/sql_coder/workspaces/${current.value.id}/sql`,
@@ -498,7 +503,8 @@ const validateSql = async () => {
   resultsVisible.value = true
   validationError.value = ''
   try {
-    await saveEditedSql()
+    const scoped = Boolean(selection.value && selection.value.end > selection.value.start)
+    await saveEditedSql(scoped)
     const snapshot = current.value
     const target = coderSqlTarget(snapshot.sql?.content || '', snapshot.sql_version, selection.value)
     const response = await request.post(`/sql_coder/workspaces/${snapshot.id}/debug`,

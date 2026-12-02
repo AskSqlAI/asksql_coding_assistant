@@ -1,8 +1,12 @@
 # SQL Coder
 
-# A locally operated SQL development agent
+**A locally operated SQL development agent.**
+
+Text-to-SQL agent that turns questions into reviewable, executable and auditable SQL. It generates an OSI semantic layer from the database, plans before writing, and asks instead of guessing. CLI and web interface · MySQL · any OpenAI-compatible model.
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
+
+<sub>Topics: text-to-sql · nl2sql · text2sql · natural-language-to-sql · sql · sql-generator · sql-agent · sql-debugger · sql-debugger-harness · ai-agent · llm · semantic-layer · mysql · data-analysis · cli · python · openai · deepseek · self-hosted · vue</sub>
 
 **[Quick start](#quick-start)** · **[Web interface](#web-interface)** · **[Web interface guide](web/docs/web-interface-guide.md)** · **[Model endpoints](#model-endpoints-url-protocol-and-templates)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[FAQ](#faq)**
 
@@ -10,9 +14,9 @@ Chinese version: [README.ch.md](README.ch.md)
 
 ***
 
-**SQL Coder** turns a natural-language requirement or an analytical question into readable, executable and traceable SQL, retaining the query plan, the clarification exchange and the debug evidence so that every output can be traced and reproduced. The command-line interface and the Python SDK share a single core; the repository also provides a web interface that reaches that core through a local bridge and behaves identically.
+Each run keeps the query plan, the clarification exchange and the debug evidence, so every output can be traced and reproduced. The command-line interface and the Python SDK share a single core; the repository also provides a web interface that reaches that core through a local bridge and behaves identically.
 
-> \[!NOTE]
+> [!NOTE]
 > The system runs entirely locally and depends on no hosted service. Apart from the model endpoint and the database declared in configuration, it issues no outbound requests.
 
 ## Why it exists
@@ -23,6 +27,33 @@ General-purpose assistants fail on data tasks in three recurring ways: they re-e
 - **SQL project planning and clarification.** Plan mode produces a query plan for human review, and SQL is written only after approval. Where the metric definition, statistical window or column ownership is ambiguous, the system issues a structured clarification with candidate options and a recommendation instead of proceeding on an assumption.
 - **Stepwise SQL debugging.** A complete statement, an editor selection, a specific CTE or a UNION branch may each be executed independently, returning the result set, the number of rows and the elapsed time, bounded by row-count, result-byte and timeout limits. Execution is strictly read-only and the debug evidence is archived as files.
 - **Memory module.** Business metric definitions, definitions and query constraints accumulate per project and can be reviewed as of a point in time or by revision. Memory is injected as context in later sessions, so the agent's understanding of the same business objects converges with use.
+
+## CTE-level debugging
+
+A wrong number in a multi-CTE query does not indicate which stage produced it, and copying a CTE into a scratch editor changes its context — the input columns, the row multiplicity, the filters — so the copy no longer reproduces the defect.
+
+SQL Coder parses a statement into addressable segments and executes any one of them in place. Three granularities are available in both the CLI and the web editor, where the scope is chosen by selection:
+
+| Granularity | In the editor | CLI |
+| --- | --- | --- |
+| The whole statement | nothing selected | `--main` |
+| One complete CTE | a whole CTE declaration | `--cte <name>` |
+| A SELECT fragment inside a CTE | that CTE's SELECT body | `--range <line>:<col>-<line>:<col>` |
+| One UNION branch | — | `--branch <n>` |
+
+A CTE runs with its transitive dependencies prepended as `WITH` clauses; a fragment runs with every CTE declared above it. Neither requires editing the statement, and neither can reach the final query.
+
+```bash
+coder debug --sql-file report.sql --semantic semantic.yaml --list-segments
+coder debug --sql-file report.sql --semantic semantic.yaml --cte british
+coder debug --sql-file report.sql --semantic semantic.yaml --main
+```
+
+`--list-segments` reports each segment's name, character span and dependency list, so the order of execution is read rather than inferred. The three scopes return different things, which is what makes the failing stage identifiable: on a three-CTE query over the Formula 1 dataset, the `british` CTE returns 100 rows — the row cap — in 2.9 s, the SELECT inside `wins` (which joins that CTE to `f1.results`) returns 21 rows in 3.0 s, and the whole statement returns the final 10 rows in 3.1 s.
+
+The web editor performs the same three scopes and keeps the evidence: the **Executed SQL** tab shows the statement actually issued, so a fragment run visibly begins with the materialised `WITH` block instead of assuming it. Section 6 of the [web interface guide](web/docs/web-interface-guide.md) shows all three cases.
+
+Every target is checked as read-only before it executes and is bounded by row, result-byte and timeout limits. The evidence — generated SQL, columns, rows, elapsed time and truncation flag — is archived under an id that can be cited in review.
 
 ## How it compares
 
@@ -383,6 +414,8 @@ python server/bridge.py --config ../coder.yaml --port 8777
 ```
 
 Open `http://127.0.0.1:8777`. The bridge serves the static files under `web/dist` for every path other than `/ask/`, falling back to `index.html` when a file is absent. This mode has no hot reload: rerun `npm run build` after frontend changes.
+
+**Debugging from the interface.** The editor doubles as a read-only debugger. `Validate query` executes the statement as written; with text selected it executes the selection instead — complete CTE declarations run as those CTEs, and a CTE's SELECT body runs as a fragment with the CTEs above it prepended as `WITH`. The panel lists the columns and rows returned for each target, and the **Executed SQL** tab shows the statement actually issued, so the injected `WITH` block is visible rather than assumed; a failed run shows the database error verbatim. Every run is archived as evidence under an id that also records elapsed time, row count and the truncation flag. Section 6 of the [web interface guide](web/docs/web-interface-guide.md) covers all three scopes with screenshots; addressing a segment by name (`--cte`, `--branch`) remains a CLI capability, described under [CTE-level debugging](#cte-level-debugging).
 
 The interface provides SQL editing and formatting, conversational generation and modification, clarification cards, plan review, version history and restoration, read-only result tables, diff review, and session listing and creation (the "subject" corresponds to a configured database).
 
