@@ -592,7 +592,7 @@
   "rail_manual": "手册",
   "rail_project": "项目",
   "rail_manual_title": "使用说明",
-  "rail_manual_body": "从模型服务、数据库连接、语义文件到工作区、对话与 SQL 调试，逐项操作与界面截图。",
+  "rail_manual_body": "模型服务、数据库连接、语义文件、工作区与 SQL 调试的逐项操作说明。",
   "rail_manual_link": "打开 Web 界面手册 ↗",
   "rail_project_title": "SQL Coder · 开源项目",
   "rail_project_body": "遇到问题、或想要某个能力，欢迎在 GitHub 提 Issue。如果它替你省下了时间，加一个 Star 是最好的支持。",
