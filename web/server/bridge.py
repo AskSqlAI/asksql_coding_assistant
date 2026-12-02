@@ -18,7 +18,7 @@ import traceback
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 
 WEB_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = WEB_DIR.parent
@@ -815,7 +815,8 @@ def make_handler(bridge, dist):
 
         def route(self, method):
             parsed = urlparse(self.path)
-            path = parsed.path
+            # 路由段里的中文名与空格到达时是百分号编码，先解码再匹配工作区 id。
+            path = unquote(parsed.path)
             query = parse_qs(parsed.query)
             try:
                 if not path.startswith("/ask/"):

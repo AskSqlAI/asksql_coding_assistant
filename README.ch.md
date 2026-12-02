@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
 
-**[快速开始](#快速开始)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[Web 界面](#web-界面)** · **[常见问题](#常见问题)**
+**[快速开始](#快速开始)** · **[Web 界面](#web-界面)** · **[Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[常见问题](#常见问题)**
 
 English version: [README.md](README.md)
 
@@ -91,6 +91,18 @@ coder --version        # 输出 sql-coder-cli 0.2.0
 
 - 提示「coder 不是内部或外部命令」/「command not found」：虚拟环境没激活，或当前目录不是仓库根目录。
 - 激活成功的标志是命令行提示符前出现 `(.venv)`。
+
+### 安装完成后：两条使用路径
+
+安装只解决依赖，不决定使用方式。两条路径共用同一套核心与同一份运行配置：第 2 至 5 步（只读账号、模型密钥、运行配置）为共同前置；完成之后，按下列路径继续。
+
+**路径一：Web 界面（图形界面）**
+
+适用于需要可视化核对库结构、逐轮修改 SQL、直接查看查询结果的场合。语义文件的生成、模型与连接的后续调整、工作区管理、对话式生成与 SQL 验证均在界面内完成，无需执行第 6 步的语义扫描命令。启动方式见 [Web 界面](#web-界面)，逐项操作与截图见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)。
+
+**路径二：命令行（CLI）**
+
+适用于脚本化调用、批量执行与自动化集成。自第 6 步起以命令依次完成：生成语义文件、提出需求、验证 SQL。命令与参数清单见[命令参考](#命令参考)。
 
 ### 第 2 步：准备数据库只读账号
 
@@ -294,20 +306,9 @@ coder debug --config coder.yaml --session <session_id> --main
 
 **怎么确认这步成功了：** `results` 里有列名与数据行，没有 error。整条链路到此跑通。
 
-### 第 9 步（可选）：打开 Web 界面
+### 第 9 步（可选）：改用 Web 界面
 
-前置条件：仓库根目录已有 `semantic.yaml`；Web 端按语义文件里的 `semantic_model.name` 识别「数据主题」，该值必须等于配置里的 `source_id`（`scan` 默认就写成 `source_id`，不要手改）。本机需 Node.js 18 或更高版本。
-
-```bash
-# 终端一：启动本地桥接（常驻前台）
-cd web
-python server/bridge.py --config ../coder.yaml --port 8777
-
-# 终端二：启动前端
-cd web && npm install && npm run dev      # http://127.0.0.1:5173
-```
-
-也可以 `cd web && npm run build`，构建后直接访问 <http://127.0.0.1:8777，无需第二个终端。>
+第 2 至 5 步形成的运行配置为 Web 界面所用；语义文件可在界面内生成，也可沿用第 6 步的产物。启动方式见 [Web 界面](#web-界面)，界面内各项操作见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)。
 
 ### 常见错误排查
 
@@ -339,6 +340,45 @@ cd web && npm install && npm run dev      # http://127.0.0.1:5173
 | `Checkpoint changed or was consumed`                           | `checkpoint_id` 与当前待处理的检查点不一致，或已经答过一次                                                                                 | 重新 `coder status --session` 取最新的 `pending.hook_id`                                   |
 | `MODEL_DECISION_INVALID`                                       | 模型返回的 JSON 无法解析（常见于小模型）                                                                                               | 换更强的模型；确认 `json_mode` 与端点能力匹配                                                        |
 | 中文乱码                                                           | 数据库字符集不是 `utf8mb4`，或终端编码问题                                                                                            | MySQL 补 `charset: utf8mb4`；Windows 终端用 PowerShell 7 或 `chcp 65001`                   |
+
+## Web 界面
+
+Web 界面与 CLI 共用同一套 SDK，桥接进程经 SDK 与工作区存储同核心交互。从模型配置到 SQL 验证的逐项操作说明（含界面截图）见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)。
+
+前置条件：已按快速开始第 4、5 步写好运行配置文件（`coder.yaml`），桥接进程以该文件启动。语义文件可在此界面内生成（见使用说明第 3 节）；若已由 `coder scan` 生成，其 `semantic_model.name` 必须等于配置中的 `source_id`（`scan` 默认已写入该值，不要手改；注意不是 `database` 字段），Web 端按该值匹配数据主题。运行环境需 Node.js 18 或更高版本。
+
+### 启动方式
+
+界面提供两种启动方式，功能与配置来源相同，区别在于是否需要修改前端代码。方式一适用于修改 `web/src` 的场合，具备热更新，需要两个终端；方式二适用于仅使用界面的场合，由桥接进程托管构建产物，只需要一个终端。
+
+**方式一：前端开发服务器（两个终端，前端修改即时生效）**
+
+```bash
+# 终端一：启动本地桥接（常驻前台，需已激活 .venv）
+cd web
+pip install -e ..                 # 未安装可编辑包时执行
+python server/bridge.py --config ../coder.yaml --port 8777
+
+# 终端二：启动前端开发服务器（已将 /ask 代理至 8777）
+cd web
+npm install
+npm run dev                       # http://127.0.0.1:5173
+```
+
+浏览器访问 `http://127.0.0.1:5173`。前端代码的修改由开发服务器即时重载，不需重新构建。
+
+**方式二：构建后由桥接托管（一个终端，无热更新）**
+
+```bash
+cd web
+npm install
+npm run build                     # 构建产物写入 web/dist
+python server/bridge.py --config ../coder.yaml --port 8777
+```
+
+浏览器访问 `http://127.0.0.1:8777`。桥接进程对 `/ask/` 以外的路径直接托管 `web/dist` 中的静态文件，文件不存在时回落到 `index.html`。该方式不提供热更新：修改前端代码后须重新执行 `npm run build`。
+
+界面提供 SQL 编辑与格式化、对话式生成与修改、澄清卡片、计划审核、版本历史与恢复、只读结果表格、差异复核、会话列表与创建（“数据主题”对应配置中的数据库）。
 
 ## 模型接入：URL、协议与填写范本
 
@@ -505,29 +545,6 @@ content/              运行时工作区（会话、版本、记忆、事件）
 ```
 
 需要人工介入时，`run.finished.status` 为 `pending`，结果中携带 `checkpoint`（`coder_clarification` 或 `coder_plan_review`）；经 `coder resume --request` 提交答复或审核意见后，运行继续。
-
-## Web 界面
-
-Web 界面与 CLI 共用同一套 SDK，桥接进程经 SDK 与工作区存储同核心交互。
-
-前置条件：仓库根目录已存在语义文件（快速开始第 6 步生成的 `semantic.yaml`），其 `semantic_model.name` 必须等于配置里的 `source_id`（scan 默认已写好，不要手改；注意不是 `database` 字段），Web 端按该值匹配数据主题。运行环境需 Node.js 18 或更高版本。
-
-```bash
-# 终端一：在已激活 .venv 的终端中启动桥接（常驻，前台运行）
-cd web
-pip install -e ..                 # 未安装可编辑包时执行
-python server/bridge.py --config ../coder.yaml --port 8777
-
-# 终端二：启动前端开发服务器（已代理 /ask 至 8777）
-cd web && npm install && npm run dev      # http://127.0.0.1:5173
-
-# 或构建后由桥接直接托管，无需终端二
-cd web && npm run build                   # http://127.0.0.1:8777
-```
-
-“无需终端二”是指不用再开前端开发服务器：`npm run build` 会把前端编译到 `web/dist/`，桥接进程对 `/ask/` 以外的路径直接托管该目录下的静态文件（找不到时回落到 `index.html`），所以只保留终端一的桥接、浏览器打开 `http://127.0.0.1:8777` 就能使用完整界面。代价是没有热更新——改动前端代码后必须重新执行 `npm run build`；仍在改界面时请用上面两个终端的开发方式。
-
-界面提供 SQL 编辑与格式化、对话式生成与修改、澄清卡片、计划审核、版本历史与恢复、只读结果表格、差异复核、会话列表与创建（“数据主题”对应配置中的数据库）。
 
 ## 常见问题
 

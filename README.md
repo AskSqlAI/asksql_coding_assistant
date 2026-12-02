@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
 
-**[Quick start](#quick-start)** · **[Model endpoints](#model-endpoints-url-protocol-and-templates)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[Web interface](#web-interface)** · **[FAQ](#faq)**
+**[Quick start](#quick-start)** · **[Web interface](#web-interface)** · **[Web interface guide](web/docs/web-interface-guide.md)** · **[Model endpoints](#model-endpoints-url-protocol-and-templates)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[FAQ](#faq)**
 
 Chinese version: [README.ch.md](README.ch.md)
 
@@ -91,6 +91,18 @@ coder --version        # prints sql-coder-cli 0.2.0
 
 - `coder: command not found` means the virtual environment is not active, or you are not in the repository root.
 - An active environment shows `(.venv)` in the prompt.
+
+### After installation: two ways to use it
+
+Installation provides the dependencies and does not determine how the system is used. Both paths share one core and one runtime configuration; steps 2–5 (read-only account, model key, runtime configuration) are common prerequisites. After those, continue along one of the paths below.
+
+**Path 1: web interface**
+
+Intended for work that requires inspecting the schema visually, revising SQL over successive turns and reading query results directly. Semantic-file generation, later adjustments to the model and connections, workspace management, conversational generation and SQL validation are all performed in the interface; the semantic scan command of step 6 is not required. Startup is described under [Web interface](#web-interface), and the walkthrough is the [web interface guide](web/docs/web-interface-guide.md).
+
+**Path 2: command line (CLI)**
+
+Intended for scripted calls, batch execution and automation. From step 6 onward the work proceeds through commands: generate the semantic file, state the requirement, and validate SQL. The command and option reference is under [Commands](#commands).
 
 ### Step 2: prepare a read-only database account
 
@@ -300,20 +312,9 @@ coder debug --config coder.yaml --session <session_id> --main
 
 **Confirm it worked:** `results` contains columns and rows with no error. The pipeline is complete.
 
-### Step 9 (optional): open the web interface
+### Step 9 (optional): switch to the web interface
 
-Prerequisite: `semantic.yaml` exists in the repository root. The web interface matches data subjects by `semantic_model.name`, so that value must equal the configured `source_id` (a scan writes it there by default — do not rename it). Node.js 18 or newer.
-
-```bash
-# Terminal 1: local bridge (long-running, foreground)
-cd web
-python server/bridge.py --config ../coder.yaml --port 8777
-
-# Terminal 2: frontend dev server
-cd web && npm install && npm run dev      # http://127.0.0.1:5173
-```
-
-Or `cd web && npm run build` and open http://127.0.0.1:8777 — no second terminal needed.
+The runtime configuration produced in steps 2–5 is what the web interface reads; the semantic file may be generated in the interface or reused from step 6. Startup is described under [Web interface](#web-interface); the operations inside the interface are covered by the [web interface guide](web/docs/web-interface-guide.md).
 
 ### Troubleshooting
 
@@ -345,6 +346,45 @@ Read the error class first: `ContractError` is a configuration mistake, `ModelEr
 | `Checkpoint changed or was consumed` | `checkpoint_id` does not match the pending checkpoint, or it was already answered | Re-read the latest `pending.hook_id` with `coder status --session` |
 | `MODEL_DECISION_INVALID` | The model's JSON could not be parsed (common with small models) | Switch to a stronger model; check `json_mode` against endpoint capability |
 | Garbled Chinese text | Database charset is not `utf8mb4`, or a terminal encoding issue | Set `charset: utf8mb4`; on Windows use PowerShell 7 or `chcp 65001` |
+
+## Web interface
+
+The web interface shares the same SDK as the CLI; the bridge works against the core and the workspace store through that SDK. A step-by-step walkthrough with screenshots, from model configuration to SQL validation, is in the [web interface guide](web/docs/web-interface-guide.md).
+
+Prerequisite: the runtime configuration file (`coder.yaml`) exists, as produced in steps 4–5 of the quick start, and the bridge is started with it. The semantic file may be generated in the interface (Section 3 of the guide); if one was produced by `coder scan`, its `semantic_model.name` must equal the configured `source_id` — that value is how the web interface matches data subjects. Node.js 18 or later is required.
+
+### Starting the interface
+
+Two startup modes are available. They expose the same functionality and read the same configuration; they differ in whether the frontend code is modified. Mode 1 suits work on `web/src`, provides hot reload and requires two terminals. Mode 2 is for using the interface only: the bridge serves the build output and a single terminal is sufficient.
+
+**Mode 1: frontend development server (two terminals, hot reload)**
+
+```bash
+# Terminal 1: local bridge (long-running, foreground; .venv activated)
+cd web
+pip install -e ..                 # only when the editable package is absent
+python server/bridge.py --config ../coder.yaml --port 8777
+
+# Terminal 2: frontend dev server (/ask is proxied to 8777)
+cd web
+npm install
+npm run dev                       # http://127.0.0.1:5173
+```
+
+Open `http://127.0.0.1:5173`. Frontend edits are reloaded by the development server without a rebuild.
+
+**Mode 2: build once, serve from the bridge (one terminal, no hot reload)**
+
+```bash
+cd web
+npm install
+npm run build                     # output goes to web/dist
+python server/bridge.py --config ../coder.yaml --port 8777
+```
+
+Open `http://127.0.0.1:8777`. The bridge serves the static files under `web/dist` for every path other than `/ask/`, falling back to `index.html` when a file is absent. This mode has no hot reload: rerun `npm run build` after frontend changes.
+
+The interface provides SQL editing and formatting, conversational generation and modification, clarification cards, plan review, version history and restoration, read-only result tables, diff review, and session listing and creation (the "subject" corresponds to a configured database).
 
 ## Model endpoints: URL, protocol and templates
 
@@ -514,30 +554,6 @@ Exit codes: `0` success, `1` run failed, `2` invalid request, `3` awaiting human
 ```
 
 When human intervention is required, `run.finished.status` is `pending` and the result carries a `checkpoint` (`coder_clarification` or `coder_plan_review`); the run continues after the answers or review comments are submitted through `coder resume --request`.
-
-## Web interface
-
-The web interface shares the same SDK as the CLI; the bridge works against the core through the SDK and the workspace store.
-
-Prerequisite: a semantic file already exists in the repository root (the `semantic.yaml` produced in step 6 of the quick start) whose `semantic_model.name` equals the configured `source_id` — that value is how the web interface matches data subjects. Node.js 18 or later is required.
-
-```bash
-# Terminal 1: start the bridge from a terminal with .venv activated
-# (long-running, foreground)
-cd web
-pip install -e ..                 # only when the editable package is absent
-python server/bridge.py --config ../coder.yaml --port 8777
-
-# Terminal 2: start the frontend dev server (/ask is proxied to 8777)
-cd web && npm install && npm run dev      # http://127.0.0.1:5173
-
-# Or build once and let the bridge serve it; terminal 2 is not needed
-cd web && npm run build                   # http://127.0.0.1:8777
-```
-
-"Terminal 2 is not needed" means the frontend dev server can be skipped: `npm run build` compiles the frontend into `web/dist/`, and the bridge serves that directory directly for every path other than the `/ask/` API (falling back to `index.html`), so the bridge alone in terminal 1 is enough to open the full interface at `http://127.0.0.1:8777`. The trade-off is no hot reload — rerun `npm run build` after editing frontend code; keep both terminals while you are still changing the UI.
-
-The interface provides SQL editing and formatting, conversational generation and modification, clarification cards, plan review, version history and restoration, read-only result tables, diff review, and session listing and creation (the "subject" corresponds to a configured database).
 
 ## FAQ
 
