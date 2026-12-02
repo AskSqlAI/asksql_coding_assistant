@@ -600,5 +600,8 @@
   "settings_memory": "Memory",
   "settings_memory_hint": "When on, the system summarises the business definitions and query constraints that appear in a conversation, stores them locally, and injects them into later sessions; when off, nothing is read or written.",
   "settings_memory_on": "On",
-  "settings_memory_off": "Off"
+  "settings_memory_off": "Off",
+  "ds_empty_title": "No semantic file yet",
+  "ds_empty_hint": "A semantic file describes the schema the model actually sees. Add a database connection in Settings and generate one; this page stays empty until then.",
+  "ds_empty_action": "Open settings"
 }

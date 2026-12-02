@@ -269,12 +269,15 @@ class Bridge:
 
     # ── semantic files ───────────────────────────────────────────────────────
     def semantic_files(self):
-        # `connected` tells the structure window which files it can also preview rows for: a file
-        # left over from an earlier config still answers "what does the model see", but there is
-        # no database behind it to read ten rows from.
+        """Only files that belong to a configured connection.
+
+        The repository ships a sample semantic file, and earlier runs leave files behind when a
+        connection is removed. Neither belongs to a data subject the user can select, and listing
+        them made a fresh install open the structure window on someone else's sample schema.
+        """
         return [{"source_id": name, **self._semantic_summary(name), "file": self._rel(path),
-                 "connected": name in self.config.databases}
-                for name, path in self.semantics.items()]
+                 "connected": True}
+                for name, path in self.semantics.items() if name in self.config.databases]
 
     def _semantic_model(self, source_id):
         path = self.semantics.get(source_id)

@@ -3,11 +3,17 @@
     <header class="head">
       <h1 class="title">{{ t('ds_title') }}</h1>
       <span class="spacer"></span>
-      <NSelect v-model:value="sourceId" :options="fileOptions" size="small" class="picker"
-        :placeholder="t('ds_pick_file')" @update:value="loadStructure" />
+      <NSelect v-if="files.length" v-model:value="sourceId" :options="fileOptions" size="small"
+        class="picker" :placeholder="t('ds_pick_file')" @update:value="loadStructure" />
     </header>
 
-    <div ref="bodyRef" class="body">
+    <div v-if="!filesLoading && !files.length" class="empty-state">
+      <div class="es-title">{{ t('ds_empty_title') }}</div>
+      <p class="es-hint">{{ t('ds_empty_hint') }}</p>
+      <NButton text type="primary" @click="openSettings">{{ t('ds_empty_action') }}</NButton>
+    </div>
+
+    <div v-else ref="bodyRef" class="body">
       <section class="panel list-panel" :style="{ width: listWidth + 'px' }">
         <div class="panel-head">
           <span class="panel-title">{{ t('ds_tables') }}</span>
@@ -95,6 +101,7 @@ import { request } from '@/api.js'
 const { t } = useI18n()
 const message = useMessage()
 const files = ref([])
+const filesLoading = ref(true)
 const sourceId = ref('')
 const tables = ref([])
 const keyword = ref('')
@@ -217,8 +224,16 @@ const filtered = computed(() => {
 })
 const selected = computed(() => tables.value.find((table) => table.name === selectedName.value) || null)
 
+const openSettings = () => {
+  // The structure window is standalone; settings live in the main shell, so open a tab for it.
+  window.open('/settings', '_blank', 'noopener')
+}
+
 const loadFiles = async () => {
-  files.value = await request.get('/sql_coder/semantic')
+  filesLoading.value = true
+  try {
+    files.value = await request.get('/sql_coder/semantic')
+  } finally { filesLoading.value = false }
   const wanted = new URLSearchParams(window.location.search).get('source')
   // A file without a configured connection can still show its fields, but not its rows, so prefer
   // one that is connected when the window opens without an explicit source.
@@ -264,6 +279,12 @@ onUnmounted(() => {
 .spacer { flex: 1; }
 .picker { width: 280px; }
 .body { flex: 1; min-height: 0; display: flex; }
+.empty-state {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; padding: 0 40px; background: #fff; border-radius: 14px; text-align: center;
+}
+.es-title { font-size: 14px; font-weight: 500; color: #333; }
+.es-hint { margin: 0 0 4px; max-width: 520px; font-size: 12.5px; line-height: 1.7; color: #6b7280; }
 .list-panel { flex: 0 0 auto; }
 /* A thin line inside a wider hit area: the border reads as 1px, but grabbing it does not need
    pixel precision. */

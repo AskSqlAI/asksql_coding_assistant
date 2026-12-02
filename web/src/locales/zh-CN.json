@@ -600,5 +600,8 @@
   "settings_memory": "记忆模式",
   "settings_memory_hint": "开启后，系统会总结对话中出现的业务口径与查询约束，写入本地记忆，并在后续会话中注入；关闭时不读也不写。",
   "settings_memory_on": "已开启",
-  "settings_memory_off": "已关闭"
+  "settings_memory_off": "已关闭",
+  "ds_empty_title": "还没有语义文件",
+  "ds_empty_hint": "语义文件描述模型实际看到的库结构。先在设置页添加数据库连接并生成语义文件，这里才会有内容。",
+  "ds_empty_action": "打开设置"
 }
