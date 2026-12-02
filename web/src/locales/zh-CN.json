@@ -598,7 +598,7 @@
   "rail_project_body": "遇到问题、或想要某个能力，欢迎在 GitHub 提 Issue。如果它替你省下了时间，加一个 Star 是最好的支持。",
   "rail_project_link": "去 GitHub 加 Star ↗",
   "settings_memory": "记忆模式",
-  "settings_memory_hint": "开启后，业务口径与查询约束会写入本地记忆，并在后续会话中注入；关闭时不读也不写。",
+  "settings_memory_hint": "开启后，系统会总结对话中出现的业务口径与查询约束，写入本地记忆，并在后续会话中注入；关闭时不读也不写。",
   "settings_memory_on": "已开启",
   "settings_memory_off": "已关闭"
 }

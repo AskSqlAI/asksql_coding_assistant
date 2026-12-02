@@ -86,7 +86,7 @@ The dialog provides three actions. **Test** verifies connectivity and credential
 
 ### 2.3 Memory
 
-The **Memory** switch at the bottom of the settings page governs business memory. When on, definitions, constraints and result conclusions confirmed in a session are stored locally and injected as context into later sessions; when off, nothing is read or written.
+The **Memory** switch at the bottom of the settings page governs business memory. When on, the system summarises the business definitions and query constraints that appear in a conversation — including the result conclusions confirmed in that round — stores them locally, and injects them as context into later sessions; when off, nothing is read or written.
 
 It is off by default. With it off the system still keeps sessions, versions and debug evidence — it simply does not accumulate cross-session definitions. A change is written to the runtime configuration immediately (`memory.enabled`) and needs no bridge restart; open sessions apply it from their next request.
 
