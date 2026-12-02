@@ -33,6 +33,35 @@ from sql_coder.store import SessionRepository
 RUN_LOCK = threading.Lock()
 
 
+#: Written when the bridge starts without a configuration file. Everything the interface edits —
+#: model, connections, semantic files, memory — is filled in from the browser, so a fresh clone
+#: needs no template and no placeholder to replace.
+BOOTSTRAP = """# Created by the web bridge on first start. Edit it here or in the interface; the interface
+# rewrites this file when you save a setting, dropping comments.
+version: 1
+runtime:
+  workspace: ./content
+llm: {}
+databases: {}
+memory:
+  enabled: false
+"""
+
+
+def ensure_config(path):
+    """Create an empty configuration instead of refusing to start.
+
+    The old flow required copying a template and replacing eight placeholders before the bridge
+    would run, which made the browser — the place those values are actually entered — unreachable
+    until the file was already right.
+    """
+    path = Path(path)
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(BOOTSTRAP, encoding="utf-8")
+
+
 def load_semantics():
     """source_id -> semantic file. The file names its own database; nothing is guessed.
 
@@ -59,6 +88,7 @@ def load_semantics():
 class Bridge:
     def __init__(self, config_path):
         self.config_path = Path(config_path).resolve()
+        ensure_config(self.config_path)
         self.config = RuntimeConfig.load(self.config_path)
         self.app = CoderApplication(self.config)
         self.semantics = load_semantics()
@@ -115,15 +145,20 @@ class Bridge:
 
     def settings_view(self):
         document = settings.read_document(self.config_path)
-        return {"llm": settings.llm_view(document), "config": self._rel(self.config_path)}
+        return {"llm": settings.llm_view(document), "memory": settings.memory_view(document),
+                "config": self._rel(self.config_path)}
 
     def save_settings(self, payload):
+        body = payload or {}
         with self._config_lock():
             document = settings.read_document(self.config_path)
-            view = settings.update_llm(document, payload.get("llm") or payload or {})
+            llm = settings.update_llm(document, body.get("llm") or (body if "memory" not in body else {}))
+            memory = settings.memory_view(document)
+            if "memory" in body:
+                memory = settings.update_memory(document, body["memory"])
             settings.write_document(self.config_path, document)
             self._reload_locked()
-        return {"llm": view}
+        return {"llm": llm, "memory": memory}
 
     def test_llm(self, payload):
         """Test what the form currently shows, not what the file currently stores.

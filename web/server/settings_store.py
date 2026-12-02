@@ -77,6 +77,19 @@ def upgrade_databases(document):
 
 # ── connections ─────────────────────────────────────────────────────────────
 
+def memory_view(document):
+    memory = document.get("memory") or {}
+    # Off unless the file says otherwise, so a fresh install stores nothing.
+    return {"enabled": bool(memory.get("enabled", False))}
+
+
+def update_memory(document, payload):
+    memory = document.setdefault("memory", {})
+    if "enabled" in payload:
+        memory["enabled"] = bool(payload["enabled"])
+    return memory_view(document)
+
+
 def connection_entries(document):
     if "databases" in document:
         entries = document.get("databases") or {}

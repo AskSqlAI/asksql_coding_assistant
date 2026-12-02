@@ -188,7 +188,9 @@ Fill it into `llm.api_key` in step 5 — no environment variables needed. The ke
 
 ### Step 4: create the configuration file
 
-The repository ships no working configuration; `examples/runtime.example.yaml` is the single annotated template. Copy it:
+**On the web path this step, and steps 5 to 8, can be skipped.** The bridge writes an empty configuration on first start — model, connections and memory all blank — and those values are entered in the browser, as described in [step 9](#step-9-configure-and-use-the-web-interface). The procedure below is for the command line.
+
+`examples/runtime.example.yaml` carries every option with annotations; for CLI use, copy it and edit:
 
 ```bash
 cp examples/runtime.example.yaml coder.yaml
@@ -259,7 +261,7 @@ endpoint.
 The settings page in the web bridge offers the same list: choose a provider, pick or type a model,
 paste the key. The address field only appears for the custom provider.
 
-**`runtime` / `memory` sections (required — leave as-is on the first run)**
+**`runtime` / `memory` sections**
 
 | Field | Meaning | How to fill |
 | --- | --- | --- |
@@ -267,6 +269,7 @@ paste the key. The address field only appears for the custom provider.
 | `runtime.language` | Output language | `chinese` / `english` |
 | `runtime.mode` | Working mode | `ordinary` writes SQL directly; `plan` drafts a query plan for your approval first |
 | `runtime.coding_profile` | Coding emphasis | `general`, or `sp` for stored procedures and complex scripts |
+| `memory.enabled` | Memory switch | `false` by default: nothing is stored or injected. Set `true`, or turn on **Memory** in the settings page, when definitions should accumulate |
 | `memory.project_id` | Memory partition | Single database: align it with `source_id`. Several databases: use one project name (e.g. `demo`) and let `source_id` separate them |
 | `memory.actor_id` | Actor identity | Your choice, e.g. `local-user` |
 | `memory.timezone` | Memory time zone | e.g. `Asia/Shanghai` |
@@ -366,9 +369,16 @@ coder debug --config coder.yaml --session <session_id> --main
 
 **Confirm it worked:** `results` contains columns and rows with no error. The pipeline is complete.
 
-### Step 9 (optional): switch to the web interface
+### Step 9: configure and use the web interface
 
-The runtime configuration produced in steps 2–5 is what the web interface reads; the semantic file may be generated in the interface or reused from step 6. Startup is described under [Web interface](#web-interface); the operations inside the interface are covered by the [web interface guide](web/docs/web-interface-guide.md).
+**No configuration file is required beforehand.** Start the bridge, open the page, and work through the four settings in order; the [web interface guide](web/docs/web-interface-guide.md) covers each with screenshots.
+
+1. **Model service** — pick a provider, enter the model name and API key, use **Test connection**, then save.
+2. **Database connections** — add the read-only account and choose **Save & generate semantic file**; the file is written to `content/semantic/`.
+3. **Memory** — the switch at the bottom of the settings page, off by default; enable it when business definitions should accumulate.
+4. **New workspace** — select the database from the previous step as the subject and start asking.
+
+Settings go to the file named when the bridge starts (by default `runtime.private.yaml` in the repository root, created on first start and already in `.gitignore`). The CLI and the interface then read and write that one file. Startup is described under [Web interface](#web-interface).
 
 ### Troubleshooting
 
@@ -405,7 +415,9 @@ Read the error class first: `ContractError` is a configuration mistake, `ModelEr
 
 The web interface shares the same SDK as the CLI; the bridge works against the core and the workspace store through that SDK. A step-by-step walkthrough with screenshots, from model configuration to SQL validation, is in the [web interface guide](web/docs/web-interface-guide.md).
 
-Prerequisite: the runtime configuration file (`coder.yaml`) exists, as produced in steps 4–5 of the quick start, and the bridge is started with it. The semantic file may be generated in the interface (Section 3 of the guide); if one was produced by `coder scan`, its `semantic_model.name` must equal the configured `source_id` — that value is how the web interface matches data subjects. Node.js 18 or later is required.
+Prerequisite: one — Node.js 18 or later. **No configuration file and no placeholder have to be prepared**: when the bridge cannot find one it writes an empty skeleton (`llm: {}`, `databases: {}`, `memory.enabled: false`), and the model service, connections, semantic files and memory switch are all set in the interface.
+
+If a configuration file already exists (for instance one left by the CLI flow), the interface reads and writes that same file, so the two entry points never keep separate settings. The semantic file may be generated in the interface (Section 3 of the guide); if one was produced by `coder scan`, its `semantic_model.name` must equal that connection's identifier — that value is how the web interface matches data subjects.
 
 ### Starting the interface
 
@@ -417,7 +429,7 @@ Two startup modes are available. They expose the same functionality and read the
 # Terminal 1: local bridge (long-running, foreground; .venv activated)
 cd web
 pip install -e ..                 # only when the editable package is absent
-python server/bridge.py --config ../coder.yaml --port 8777
+python server/bridge.py --port 8777      # no --config needed: created on first start
 
 # Terminal 2: frontend dev server (/ask is proxied to 8777)
 cd web
@@ -433,7 +445,7 @@ Open `http://127.0.0.1:5173`. Frontend edits are reloaded by the development ser
 cd web
 npm install
 npm run build                     # output goes to web/dist
-python server/bridge.py --config ../coder.yaml --port 8777
+python server/bridge.py --port 8777      # no --config needed: created on first start
 ```
 
 Open `http://127.0.0.1:8777`. The bridge serves the static files under `web/dist` for every path other than `/ask/`, falling back to `index.html` when a file is absent. This mode has no hot reload: rerun `npm run build` after frontend changes.

@@ -52,8 +52,8 @@ class CoderApplication:
         self.model=model
         self.event_sink=event_sink
         self.workspace.put("workspace","identity",{"databases":{name:config.binding(name)
-            for name in config.databases},"memory":{
-            key:config.data["memory"][key] for key in ("project_id","actor_id","timezone","enabled") if key in config.data["memory"]}})
+            for name in config.databases},"memory":{key:config.memory[key]
+            for key in ("project_id","actor_id","timezone","enabled")}})
 
     @classmethod
     def offline(cls, directory):

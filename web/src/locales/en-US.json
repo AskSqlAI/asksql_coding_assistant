@@ -596,5 +596,9 @@
   "rail_manual_link": "Open the Web interface guide ↗",
   "rail_project_title": "SQL Coder · open source",
   "rail_project_body": "Report a bug or request a feature on GitHub. If it saves you time, a star is the best thanks.",
-  "rail_project_link": "Star on GitHub ↗"
+  "rail_project_link": "Star on GitHub ↗",
+  "settings_memory": "Memory",
+  "settings_memory_hint": "When on, business definitions and query constraints are stored locally and injected into later sessions; when off, nothing is read or written.",
+  "settings_memory_on": "On",
+  "settings_memory_off": "Off"
 }

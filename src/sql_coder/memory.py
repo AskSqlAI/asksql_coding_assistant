@@ -65,8 +65,8 @@ def summary_path(source_id):
 class MemoryCoordinator:
     def __init__(self, workspace, config):
         self.workspace, self.config = workspace, config
-        self.enabled = config.data["memory"].get("enabled", True)
-        self.timezone = ZoneInfo(config.data["memory"]["timezone"])
+        self.enabled = config.memory["enabled"]
+        self.timezone = ZoneInfo(config.memory["timezone"])
 
     def language(self, session=None):
         """Session language first (the page selection), then the runtime config; English default."""
