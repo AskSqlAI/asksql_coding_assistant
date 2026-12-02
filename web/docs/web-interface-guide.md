@@ -151,22 +151,39 @@ Every committed change creates a new SQL version, shown next to the pane title (
 
 **Start over** returns the window to the state before the first question: the conversation, the version history and the business-memory records produced in that window are removed, irreversibly. **New session** creates another workspace under the same data subject.
 
-## 6. Validating SQL
+## 6. Debugging SQL
 
-**Validate query** executes the current SQL against the real database and returns the result in read-only form, confirming both syntax and semantics.
+The editor also serves as a read-only debugger. **Validate query** executes the SQL against the real database and returns the result, which confirms syntax and semantics as well as locating the failing stage of a multi-part query. The scope follows the selection; the three granularities are shown in the three figures below.
 
-![Figure 9 Validation results](images/en/09-validate.png)
+### 6.1 The whole statement
 
-Uncommitted edits are saved automatically before execution. The result panel below the editor has two tabs: **Results** presents column names and rows as a table, and **Executed SQL** shows the statement actually issued. The divider between editor and panel is draggable; **Hide result** and **View result** toggle the panel.
+With no selection, the entire SQL is executed.
 
-Two scopes are possible:
+![Figure 9 Debug results for the whole statement](images/en/09-debug.png)
 
-- with no selection in the editor, the entire SQL is validated;
-- with a selection, only the selected fragment is validated, and the toolbar shows `SQL v{n} · lines a–b`.
+The panel has two tabs: **Results** lists the columns and rows returned for each target, and **Executed SQL** shows the statement actually issued. The figure above is a query without CTEs, returning 20 rows.
 
-The second form is appropriate for a single query inside a script or procedure; its verdict does not cover the whole script. Execution is bounded by the runtime configuration: at most `data_access.max_rows` rows are returned, each statement is subject to `statement_timeout_seconds`, and any write operation is rejected.
+### 6.2 A single CTE
 
-The verdict is bound to the SQL version. After further edits the previous verdict no longer describes the current SQL, and validation must be repeated.
+When the selection fully covers one or more CTE declarations, those CTEs are executed, with the CTEs they depend on materialised as a `WITH` prefix.
+
+![Figure 10 Debug results after selecting a complete CTE](images/en/10-cte.png)
+
+Here `british` is selected (lines 1–10) and the panel returns `driver_id` and `nationality`, not the `full_name` and `wins` of the final statement. Different columns mean a different scope: that is the direct evidence that only the CTE ran, and the toolbar states both version and range as `SQL v{n} · lines 1–10`.
+
+### 6.3 A SELECT fragment inside a CTE
+
+When the selection covers only the SELECT body of a CTE, that fragment is executed with the CTEs visible above it materialised as a `WITH` prefix, so the fragment runs on its own.
+
+![Figure 11 Executed SQL for a SELECT fragment inside a CTE](images/en/11-cte-fragment.png)
+
+The selection is the SELECT inside `wins` (lines 12–21), whose `FROM british b` reads an upstream CTE. The **Executed SQL** tab is the evidence: the statement issued begins with `WITH british AS (…)` and only then the selected fragment. A single JOIN or aggregate can therefore be isolated without stitching the upstream definitions by hand, and without touching the rest of the statement.
+
+### 6.4 Shared constraints
+
+- Uncommitted edits are saved before execution; the verdict is bound to the SQL version, so after further edits it must be repeated.
+- At most `data_access.max_rows` rows are returned, each statement is subject to `statement_timeout_seconds`, and write operations are rejected.
+- The divider between editor and panel is draggable, and **Hide result** / **View result** toggle the panel.
 
 ## 7. Keyboard shortcuts
 
@@ -181,7 +198,7 @@ The verdict is bound to the SQL version. After further edits the previous verdic
 | Select command | `Enter` or `Tab` | Command menu |
 | Close menu | `Esc` | Command menu |
 
-![Figure 10 Command menu](images/en/10-shortcuts.png)
+![Figure 12 Command menu](images/en/12-shortcuts.png)
 
 Commands are grouped by purpose: **General** contains `/sql_explain` (explain the current or selected SQL) and `/sql_fix` (repair SQL according to a requirement or a validation error); **SQL authoring** contains `/sp` (write a stored procedure with parameters and logic agreed in natural language). A command may be submitted on its own as a complete request, or followed by an instruction, for example `/sql_fix handle nulls`.
 

@@ -1,8 +1,12 @@
 # SQL Coder
 
-# 本地运行的 SQL 开发智能体
+**本地运行的 SQL 开发智能体**
+
+本地优先的 Text-to-SQL 智能体：把自然语言问题转化为可审阅、可执行、可追溯的 SQL。从数据库自动生成 OSI 语义层，先出计划再写 SQL，定义不清时提问而不是臆测。命令行与 Web 界面 · MySQL · 任意兼容 OpenAI 协议的模型。
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square) ![Vue](https://img.shields.io/badge/vue-3.5-42b883?style=flat-square) ![Databases](https://img.shields.io/badge/databases-MySQL-4479A1?style=flat-square) ![No hosted service](https://img.shields.io/badge/hosted%20service-none-22c55e?style=flat-square)
+
+<sub>Topics: text-to-sql · nl2sql · text2sql · natural-language-to-sql · sql · sql-generator · sql-agent · sql-debugger · sql-debugger-harness · ai-agent · llm · semantic-layer · mysql · data-analysis · cli · python · openai · deepseek · self-hosted · vue</sub>
 
 **[快速开始](#快速开始)** · **[Web 界面](#web-界面)** · **[Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[常见问题](#常见问题)**
 
@@ -10,9 +14,9 @@ English version: [README.md](README.md)
 
 ***
 
-**SQL Coder** 将自然语言需求或分析型问题转化为可读、可执行、可回溯的 SQL，并把查询计划、澄清答复与调试证据一并留存，使每一次产出均可追溯、可复现。命令行接口与 Python SDK 共用同一套核心，仓库另附一套经本地桥接对接该核心的 Web 界面，两者行为一致。
+每次运行都留存查询计划、澄清答复与调试证据，使产出可追溯、可复现。命令行接口与 Python SDK 共用同一套核心，仓库另附一套经本地桥接对接该核心的 Web 界面，两者行为一致。
 
-> \[!NOTE]
+> [!NOTE]
 > 系统完全本地运行，不依赖第三方托管服务。除配置中声明的模型端点与数据库外，不产生其他出站请求。
 
 ## 为什么需要它
@@ -23,6 +27,33 @@ English version: [README.md](README.md)
 - **SQL 的项目规划与澄清。** 规划模式先生成查询计划并交由人工审核，审核通过后方按计划编写 SQL；当指标口径、统计窗口或字段归属存在歧义时，系统主动发起结构化澄清，列出候选项与推荐项，而非依据假设直接产出。
 - **SQL 的分步调试。** 整条语句、编辑器选区、指定 CTE 与 UNION 分支可分别执行，返回结果集、返回行数与耗时，并受行数、结果字节与超时约束；执行严格只读，调试证据以文件归档。
 - **记忆模块。** 按项目沉淀业务口径、定义与查询约束，支持时间点回溯与版本查看；记忆在后续会话中作为上下文注入，使智能体对同一业务对象的理解随使用逐步收敛。
+
+## CTE 级调试
+
+多 CTE 查询的结果不对，并不能说明是哪一段算错了；把某个 CTE 复制到临时编辑器里试，输入列、行的重复度、过滤条件都已改变，复制出来的语句不再复现原问题。
+
+SQL Coder 把一条语句解析为可寻址的分段，可就地执行其中任意一段。命令行与 Web 编辑器都支持三种粒度，界面中由选区决定：
+
+| 粒度 | 界面上如何选择 | 命令行 |
+| --- | --- | --- |
+| 整条语句 | 不作选区 | `--main` |
+| 单个完整 CTE | 选中一段完整的 CTE 定义 | `--cte <name>` |
+| CTE 内的 SELECT 片段 | 只选中该 CTE 的 SELECT 主体 | `--range <行>:<列>-<行>:<列>` |
+| 单个 UNION 分支 | — | `--branch <n>` |
+
+执行 CTE 时，其传递依赖按顺序补成 `WITH` 前缀；执行片段时，此处之前声明的 CTE 全部补齐。两种方式都不改动语句本身，也都不会触及最终的查询。
+
+```bash
+coder debug --sql-file report.sql --semantic semantic.yaml --list-segments
+coder debug --sql-file report.sql --semantic semantic.yaml --cte british
+coder debug --sql-file report.sql --semantic semantic.yaml --main
+```
+
+`--list-segments` 给出每个分段的名称、字符区间与依赖列表，执行顺序是读出来的，不靠推断。三种粒度的返回互不相同，出错阶段因此可被定位：以 Formula 1 数据集上一个三层 CTE 的查询为例，`british` 这个 CTE 返回 100 行（触达行数上限）耗时 2.9 秒，`wins` 内部的 SELECT（把该 CTE 与 `f1.results` 关联）返回 21 行耗时 3.0 秒，整条语句返回最终的 10 行耗时 3.1 秒。
+
+Web 编辑器可完成同样的三种调试，并保留证据：**执行的 SQL** 标签页给出实际下发的语句，片段调试时该语句以补齐后的 `WITH` 块开头，而不是假定上游存在。三种情形的界面与截图见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md) 第 6 节。
+
+每个执行目标在运行前都按只读校验，并受行数、结果字节与超时限制约束。生成的 SQL、列名、数据行、耗时与是否截断一并归档，附一个可在评审中引用的证据 id。
 
 ## 能力对照
 
@@ -377,6 +408,8 @@ python server/bridge.py --config ../coder.yaml --port 8777
 ```
 
 浏览器访问 `http://127.0.0.1:8777`。桥接进程对 `/ask/` 以外的路径直接托管 `web/dist` 中的静态文件，文件不存在时回落到 `index.html`。该方式不提供热更新：修改前端代码后须重新执行 `npm run build`。
+
+**在界面内调试。** 编辑器兼作只读调试器：`验证查询` 执行整条语句；有选中内容时执行选区——选中完整的 CTE 定义即执行该 CTE，选中某个 CTE 的 SELECT 主体则执行该片段，并把其上方声明的 CTE 补成 `WITH` 前缀。结果面板按目标列出列名与数据行，**执行的 SQL** 标签页给出实际下发的语句，补齐的 `WITH` 块直接可见而非假定；执行失败时显示数据库报错原文。每次执行都以证据 id 归档，耗时、行数与是否截断随证据保存。三种粒度的操作与截图见 [Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md) 第 6 节；按名称指定分段（`--cte`、`--branch`）仍属命令行能力，见 [CTE 级调试](#cte-级调试)。
 
 界面提供 SQL 编辑与格式化、对话式生成与修改、澄清卡片、计划审核、版本历史与恢复、只读结果表格、差异复核、会话列表与创建（“数据主题”对应配置中的数据库）。
 
