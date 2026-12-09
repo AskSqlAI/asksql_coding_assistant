@@ -87,6 +87,9 @@ def update_memory(document, payload):
     memory = document.setdefault("memory", {})
     if "enabled" in payload:
         memory["enabled"] = bool(payload["enabled"])
+    # Older files may still carry write_mode; it no longer means anything, so drop it on save
+    # rather than leave a field the running code ignores.
+    memory.pop("write_mode", None)
     return memory_view(document)
 
 

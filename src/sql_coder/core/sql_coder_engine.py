@@ -24,11 +24,11 @@ from .sql_coder_contracts import (
     preserve_unchanged_node_ids,
 )
 from .sql_coder_hooks import CoderWorkspaceHookStore, build_coder_hook_registry
-from ..memory_content import DISTILL_MEMORY, UPDATE_MEMORY_ARGS, RESUME_MEMORY
 from .sql_coder_history import sql_version
 from ..compat import invoke as db_thread
 from ..i18n import i18n
 from ..errors import ContractError
+from ..memory_content import MEMORY_CONTEXT_GUIDANCE
 from ..serialization import json_default
 
 
@@ -343,6 +343,24 @@ def single_sql_block(text) -> str | None:
     return _sql_from_object(text)
 
 
+def sql_change_explanation(text):
+    """Keep the writer's public explanation without duplicating its SQL artifact."""
+    if re.search(r"```sql\s*\n", text or "", flags=re.I):
+        return re.sub(r"```sql\s*\n[\s\S]*?```", "", text, flags=re.I).strip()
+    # Match the JSON envelopes accepted by single_sql_block as well.
+    bodies = re.findall(r"```(?:json)?\s*\n([\s\S]*?)```", text or "", flags=re.I)
+    for body in [*bodies, text or ""]:
+        try:
+            parsed = json.loads(body.strip())
+        except (ValueError, TypeError):
+            continue
+        if isinstance(parsed, dict) and any(isinstance(parsed.get(key), str) and parsed[key].strip()
+                                            for key in SQL_OBJECT_KEYS):
+            return next((parsed[key].strip() for key in ("change_explanation", "explanation", "summary")
+                         if isinstance(parsed.get(key), str) and parsed[key].strip()), "")
+    return ""
+
+
 def schema_index_of(schema) -> dict:
     """Table name -> one-line description; the only schema text the planner gets up front."""
     return {name: (entry.get("description") or "")
@@ -560,6 +578,12 @@ class CoderPolicy(AgentPolicy):
             return isinstance(ref.get("table"), str) and ref["table"] in ctx.samples
         if kind == "debug":
             return bool(ctx.debug_evidence)
+        if kind == "memory":
+            context = ctx.schema.get("memory_context", {})
+            rows = [*context.get("definitions", []), *context.get("preferences", []),
+                    *context.get("retrieved", [])]
+            return any(row.get("id") == ref.get("reference") for row in rows
+                       if isinstance(ref.get("reference"), str))
         if kind == "observation":
             index = ref.get("step")
             return (type(index) is int and 1 <= index <= len(self.history)
@@ -578,7 +602,10 @@ class CoderPolicy(AgentPolicy):
             valid = isinstance(refs, list) and bool(refs) and all(self.valid_evidence(ref) for ref in refs)
             if not valid or not args.get("instruction"):
                 failure = self.unfinished(
-                    "Provide the reason and valid evidence_refs for no_change/blocked", "reply")
+                    "Provide the reason and evidence_refs already available in this task for "
+                    "no_change/blocked. Invalid references: " + json.dumps(
+                        [ref for ref in refs if not self.valid_evidence(ref)] if isinstance(refs, list) else refs,
+                        ensure_ascii=False), "reply")
                 raise CoderError(failure["error"], code=failure["code"], params=failure["params"])
             if verdict == "blocked":
                 # A bare baseline cannot prove a blocker; actual schema/debug/tool evidence can.
@@ -588,7 +615,7 @@ class CoderPolicy(AgentPolicy):
                         "schema/debug/tool evidence", "reply")
                     raise CoderError(failure["error"], code=failure["code"], params=failure["params"])
                 return
-            if self.context.current_sql and not self.context.execute_plan \
+            if (self.context.current_sql or self.context.deliverable() == "explain") and not self.context.execute_plan \
                     and not uncommitted_deliverables(self.context):
                 return
             reason, next_tool = ("no_change cannot skip pending SQL or approved Plan implementation",
@@ -626,7 +653,7 @@ class CoderPolicy(AgentPolicy):
     def allowed_tools(self):
         common = {"read_schema", "read_sample", "request_clarification", "reply", "read_revision",
                   "search_sql_history", "read_sql_change", "read_sql"}
-        memory_tools = {"update_memory"} if self.context.memory_enabled else set()
+        memory_tools = {"read_memory", "search_memory"} if self.context.memory_enabled else set()
         common |= memory_tools
         if not self.context.sampling_enabled:
             common.remove("read_sample")
@@ -935,6 +962,9 @@ class CoderPlanner:
             "In Ordinary mode one generate_sql draft is already the artifact: commit it as soon as "
             "it answers the request instead of regenerating the same SQL. "
             "Their drafts do not change the current SQL until commit_sql_revision(reference_id). "
+            "write_sql/revise_sql observations include change_explanation from the SQL writer. "
+            "Use it to locate the changes and inspect the referenced draft SQL to assess correctness; "
+            "it is a description, not a validation receipt. "
             "Do not fabricate references or duplicate completed work. If a tool fails, read its "
             "observation and repair the arguments, clarify, or explain the failure. "
             "A failed observation has status=error and its `code` field is the stable machine "
@@ -1012,12 +1042,8 @@ class CoderPlanner:
                    "Recent context contains earlier user submissions and compact business-event references. "
                    "current_sql and approved_or_draft_plan are the actual current artifacts.")
         if self.context.memory_enabled:
-            # The definitions are read back by the person, so they follow the requested language
-            # rather than whatever language the surrounding payload happens to use.
-            system += DISTILL_MEMORY + f"\nWrite every definition and constraint in {language_name}."
+            system += MEMORY_CONTEXT_GUIDANCE
 
-            if self.context.resume_from_hook:
-                system += RESUME_MEMORY
         system += (
             f"\nLanguage: {language_name}. Every string the user reads must be written in {language_name}: "
             f"summary, reply text, clarification question titles and descriptions, clarification option "
@@ -1045,8 +1071,7 @@ class CoderPlanner:
             "recent_context": self.context.conversation,
             "memory_clock": self.context.memory_clock,
             "history_overview": self.context.history_overview,
-            "memory_context": {k: self.context.schema[k] for k in
-                ("business_memory", "query_constraints") if self.context.schema.get(k)},
+            "memory_context": self.context.schema.get("memory_context", {}),
             "history_focus": list(self.context.history_refs.values())[-2:],
             "change_focus": list(self.context.history_changes.values())[-1:],
             "drafts": self.context.outputs,
@@ -1262,6 +1287,7 @@ class CoderAgentSession:
               "reference_ids": "Optional selected SQL/change refs to explain or display",
               "verdict": "delivered (default), no_change (verified existing SQL needs no edit), or blocked (unfinished)",
               "evidence_refs": "Required for no_change/blocked: [{kind:sql,reference:sql_vN}, "
+                               "{kind:memory,reference:memory ID already supplied or read}, "
                                "{kind:schema,table:name}, {kind:sample,table:name}, {kind:debug}, "
                                "or {kind:observation,step:1-based current history step}]. Instruction must "
                                "explain the reason and, for blocked, remaining work"}),
@@ -1284,8 +1310,11 @@ class CoderAgentSession:
               "target": "Relative selector instead of version: previous|first"}),
         ]
         if memory is not None:
-            specs.append(("update_memory", "Synchronously modify/add reusable business definitions or query constraints",
-                          {"operations": UPDATE_MEMORY_ARGS}))
+            specs.extend([
+                ("read_memory", "Read a stored definition, user preference or daily task summary", {"reference":"Memory reference"}),
+                ("search_memory", "Search stored definitions, user preferences and daily task summaries",
+                 {"query":"Topic or text", "kind":"Optional definition, preference or daily"}),
+            ])
         self.tools = [CoderTool(self, *spec) for spec in specs]
         step_budget = min(48, max(18, len((context.plan or {}).get("nodes", [])) * 2 + 8))
         self.budget = RunBudget(max_calls=step_budget * 2 + 6)
@@ -1296,20 +1325,26 @@ class CoderAgentSession:
                                 hook_registry=build_coder_hook_registry(self),
                                 hook_checkpoint_store=CoderWorkspaceHookStore(store, context))
 
-    async def update_memory(self, operations):
-        self.policy.before_tool("update_memory", {})
-        call_id = f"{self.context.run_id}_{len(self.agent.history)}"
+    async def read_memory(self, reference):
+        self.policy.before_tool("read_memory", {})
         try:
-            result = await asyncio.to_thread(self.memory.apply, self.context.run_id, call_id, operations)
-        except ContractError as error:
-            raise CoderError(str(error), code=error.code, params=error.details) from error
-        refs = self.memory.refresh_schema(self.context.schema, result["items"])
-        self.context.last_memory_batch = result["batch_ref"]
-        session = self.store.session()
-        session["memory_refs"] = refs
-        self.memory.workspace.put("session", session["id"], session)
-        self.store.save_context(self.context)
-        return result
+            rows = self.memory.read(self.memory.scope(self.context.source_id), reference)
+        except ContractError as failure:
+            raise CoderError(str(failure), code="MEMORY_REFERENCE_UNKNOWN", params=failure.details) from failure
+        self._remember_retrieved(rows)
+        return rows
+
+    async def search_memory(self, query, kind=None):
+        self.policy.before_tool("search_memory", {})
+        rows = self.memory.search(self.memory.scope(self.context.source_id), query, kind)
+        self._remember_retrieved(rows)
+        return rows
+
+    def _remember_retrieved(self, rows):
+        context = self.context.schema.setdefault("memory_context", {})
+        existing = {row["id"]: row for row in context.get("retrieved", [])}
+        existing.update({row["id"]: row for row in rows})
+        context["retrieved"] = list(existing.values())
 
     def check_cancel(self):
         self.budget.check()
@@ -1327,6 +1362,8 @@ class CoderAgentSession:
         # `thinking=None` follows the workspace switch; explanation replies pass False because the
         # user wants the answer, not the reasoning trace.
         reasoning_enabled = self.context.thinking_applied if thinking is None else bool(thinking)
+        if payload.get("memory_context"):
+            system += "\n" + MEMORY_CONTEXT_GUIDANCE
         self.budget.model_call()
         message_id = str(uuid.uuid4())
         await self.emit("message.start", {"message_id": message_id})
@@ -1878,6 +1915,7 @@ class CoderAgentSession:
             raise CoderError("The generation question cannot be empty", code="GENERATE_QUESTION_EMPTY")
         coverage = self.draft_coverage(node, upstream, query=True)
         contract = {"goal": self.context.goal, "latest_instruction": self.context.instruction,
+                   "memory_context": self.context.schema.get("memory_context", {}),
                     "coding_profile": self.context.coding_profile,
                     "dialect": self.context.dialect, "confirmed": self.context.confirmed,
                     "subproblem": question, "required_inputs": inputs, "expected_outputs": outputs,
@@ -1953,6 +1991,7 @@ class CoderAgentSession:
             + profile_rules(self.context)
         )
         payload = {"goal": self.context.goal, "latest_instruction": self.context.instruction,
+                   "memory_context": self.context.schema.get("memory_context", {}),
                    "subproblem": question, "required_inputs": inputs, "expected_outputs": outputs,
                    "dialect": self.context.dialect, "confirmed": self.context.confirmed,
                    "table_index": schema_index_of(self.context.schema),
@@ -1969,7 +2008,7 @@ class CoderAgentSession:
             await self.message(coder_t(self.context, "coder_msg_draft_fallback", node_id=node.get("id")),
                                temporary=True)
         try:
-            sql, message_id = await self._stream_artifact(system, payload)
+            sql, message_id, change_explanation = await self._stream_artifact(system, payload)
         except CoderCancelled:
             raise
         except CoderError as failure:
@@ -1988,12 +2027,13 @@ class CoderAgentSession:
                                                            for key in ref.get("query_ids", [])]])),
             "provenance": {"origin": "generated_fallback", "fallback_from": cause,
                            "source_refs": self.source_references(upstream)},
-            "message_id": message_id, **coverage})
+            "message_id": message_id, "change_explanation": change_explanation, **coverage})
         return {"status": "success", "reference_id": node["id"], "sql": sql,
+                "change_explanation": change_explanation,
                 "fallback": {"tool": "write_sql", "from": cause}}
 
     async def _stream_artifact(self, system, payload, purpose="sql"):
-        """Stream one artifact and return its single SQL.
+        """Return SQL, message ID and public explanation from the same streamed response.
 
         Shared by write_sql and the generate_sql fallback so both keep the same UI events
         (temporary streamed message, then the parsed SQL).
@@ -2004,7 +2044,7 @@ class CoderAgentSession:
         if sql is None:
             raise CoderError("The model did not return one complete SQL block; the current SQL is unchanged",
                              code="SQL_BLOCK_INVALID")
-        return sql, message_id
+        return sql, message_id, sql_change_explanation(markdown)
 
     async def write_sql(self, instruction, node_id, reference_ids=None, base_reference=None):
         self.policy.before_tool("write_sql", {})
@@ -2055,6 +2095,7 @@ class CoderAgentSession:
             + (CODER_THINKING_RULES if self.context.thinking_applied else "")
             + profile_rules(self.context))
         payload = {"goal": self.context.goal, "latest_instruction": self.context.instruction,
+                   "memory_context": self.context.schema.get("memory_context", {}),
              "writing_instruction": instruction, "dialect": self.context.dialect,
              "plan_node": node, "execute_plan": self.context.execute_plan,
              "current_sql": base_sql, "editing_base": {"reference_id": base_ref, "sql": base_sql},
@@ -2068,11 +2109,11 @@ class CoderAgentSession:
              "target": writing_target, "debug_evidence": writing_evidence,
              "references": references, "conversation": self.context.conversation}
         # Preserve terminators, GO and DELIMITER: this artifact may be a complete script/SP.
-        sql, message_id = await self._stream_artifact(system, payload)
+        sql, message_id, change_explanation = await self._stream_artifact(system, payload)
         sources = [base_ref] if base_ref else []
         sources += self.source_references(references)
         self.context.outputs[node_id] = self._stamp_draft({
-            "sql": sql, "contract": instruction,
+            "sql": sql, "contract": instruction, "change_explanation": change_explanation,
             "query_ids": list(dict.fromkeys(key for ref in references for key in ref.get("query_ids", []))),
             "complete": True, "message_id": message_id,
             "provenance": {"origin": "revision" if base_ref else "generated", "editing_base_ref": base_ref,
@@ -2080,7 +2121,8 @@ class CoderAgentSession:
                            "change_refs": [ref["id"] for ref in references if ref.get("change_ref")]}, **coverage})
         notice = self.context.compose_notice
         self.context.compose_notice = {}
-        result = {"status": "success", "reference_id": node_id, "sql": sql, "complete": True}
+        result = {"status": "success", "reference_id": node_id, "sql": sql, "complete": True,
+                  "change_explanation": change_explanation}
         if notice:
             result.update({
                 "composed": True, "composed_from": notice.get("composed_from") or [],
@@ -2283,6 +2325,8 @@ class CoderAgentSession:
         return node_id
 
     async def reply(self, instruction, reference_ids=None, verdict="delivered", evidence_refs=None):
+        # Memory questions travel with the answer instead of replacing it: the user reads the
+        # number and confirms the wording in the same step. Nothing here blocks the turn.
         if reference_ids is None:
             reference_ids = [] if self.context.committed else [
                 *list(self.context.history_refs)[-1:], *list(self.context.history_changes)[-1:]]
@@ -2311,6 +2355,10 @@ class CoderAgentSession:
             "quote at most one clause under discussion." + profile_rules(self.context),
             {"instruction": instruction, "verdict": verdict, "evidence_refs": evidence_refs,
              "latest_instruction": self.context.instruction,
+                   "memory_context": self.context.schema.get("memory_context", {}),
+             "memory_write": self.context.schema.get("memory_write"),
+             "business_memory": self.context.schema.get("business_memory", []),
+             "query_constraints": self.context.schema.get("query_constraints", []),
              "current_sql": None if references else self.context.current_sql, "references": references,
              "history_overview": self.context.history_overview, "history_search": self.context.history_search,
              "target": target, "debug_evidence": evidence,

@@ -79,7 +79,7 @@
           :steps="stream.steps" :draft="stream.draft" :run-id="stream.runId" :streaming="stream.streaming"
           :stoppable="!validating && !saving && (stream.streaming || !!current.active_run_id)"
           :busy-label="validating ? $t('coder_page_validating') : saving ? $t('coder_page_saving') : $t('coder_page_submitting')"
-          :pending="current.pending" :error="streamError" @send="sendMessage" @clarify="sendClarification" @cancel="stopRun" />
+          :memory="current.memory" :pending="current.pending" :error="streamError" @send="sendMessage" @clarify="sendClarification" @cancel="stopRun" />
       </section>
     </div>
     <div v-else class="empty-workspace">{{ $t('coder_page_empty') }}</div>
@@ -294,6 +294,24 @@ watch(editorSql, refreshLocalReview)
 
 const onSelection = (range) => { selection.value = range }
 
+watch(() => [current.value?.id, current.value?.memory?.status], ([id, status], previous, onCleanup) => {
+  if (!id || !['pending', 'running'].includes(status)) return
+  let active = true
+  let timer
+  const pollMemory = async () => {
+    try {
+      const value = await request.get(`/sql_coder/workspaces/${id}`)
+      if (!active || disposed || current.value?.id !== id) return
+      current.value.memory = value.memory
+      if (['pending', 'running'].includes(value.memory?.status)) timer = setTimeout(pollMemory, 2000)
+    } catch {
+      // The next workspace refresh can recover this auxiliary status.
+    }
+  }
+  timer = setTimeout(pollMemory, 1500)
+  onCleanup(() => { active = false; clearTimeout(timer) })
+})
+
 const loadWorkspace = async (id) => {
   try {
     current.value = await request.get(`/sql_coder/workspaces/${id}`)
@@ -324,7 +342,14 @@ const loadWorkspace = async (id) => {
 
 const syncMetadata = async () => {
   if (!current.value || disposed) return
-  current.value = await request.get(`/sql_coder/workspaces/${current.value.id}`)
+  const previous = current.value.memory
+  const value = await request.get(`/sql_coder/workspaces/${current.value.id}`)
+  // The receipt lands before the archiving job is dispatched. A status read in that gap still
+  // describes the round before, so keep this turn's quiet state instead of resurrecting it.
+  if (stream.terminal && previous?.status === 'idle' && value.memory?.status === 'done') {
+    value.memory = previous
+  }
+  current.value = value
   stream.pending = current.value.pending
   for (const [runId, steps] of Object.entries(current.value.steps || {})) {
     if (!stream.steps[runId] || !stream.steps[runId].length) stream.steps[runId] = steps

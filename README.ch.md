@@ -8,7 +8,7 @@
 
 <sub>Topics: text-to-sql · nl2sql · text2sql · natural-language-to-sql · sql · sql-generator · sql-agent · sql-debugger · sql-debugger-harness · ai-agent · llm · semantic-layer · mysql · data-analysis · cli · python · openai · deepseek · self-hosted · vue</sub>
 
-**[用本地 agent 安装](#用本地-agent-安装)** · **[快速开始](#快速开始)** · **[Web 界面](#web-界面)** · **[Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)** · **[模型接入](#模型接入url协议与填写范本)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[常见问题](#常见问题)**
+**[用本地 agent 安装](#用本地-agent-安装)** · **[快速开始](#快速开始)** · **[Web 界面](#web-界面)** · **[Web 界面使用说明](web/docs/web-interface-guide.zh-CN.md)** · **[模型接入范本](examples/runtime.example.yaml)** · **[记忆](#记忆)** · **[命令参考](#命令参考)** · **[事件模型](#事件模型)** · **[常见问题](#常见问题)**
 
 English version: [README.md](README.md)
 
@@ -95,7 +95,7 @@ Web 编辑器可完成同样的三种调试，并保留证据：**执行的 SQL*
 
 **不适用：** 无可用 SQL 数据库的场景；仅需一次性临时查询的场景。
 
-**支持范围：** MySQL；模型侧为任意兼容 Chat Completions 的端点，已给出 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元与小米 MiMo 的填写范本，自建网关同样可用。
+**支持范围：** MySQL；模型侧为任意兼容 Chat Completions 的端点，已给出 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM 与小米 MiMo 的填写范本，自建网关同样可用。
 
 ## 快速开始
 
@@ -177,7 +177,7 @@ mysql -h 127.0.0.1 -P 3306 -u coder_reader -p sales -e "show tables;"
 
 ### 第 3 步：拿到模型 API Key
 
-以 DeepSeek 为例（其它厂商见[模型接入](#模型接入url协议与填写范本)）：
+以 DeepSeek 为例（其它厂商见 `examples/runtime.example.yaml` 第 2 节的 2.1\~2.9）：
 
 1. 打开 platform.deepseek.com 注册并登录；
 2. 在「API keys」里创建密钥，复制 `sk-` 开头的那串（只显示一次）；
@@ -196,8 +196,8 @@ cp examples/runtime.example.yaml coder.yaml
 ```
 
 - **放哪：** 放仓库根目录（与 README 同级）即可。文件名随意——`coder.yaml`、`runtime.private.yaml` 都在 `.gitignore` 里，不会被提交；命令里用 `--config` 指过去。本文统一用 `coder.yaml`，照抄命令即可。
-- **只有一份模板：** `examples/runtime.example.yaml` 装下了全部配置——主流程用 MySQL + DeepSeek，多库布局见第 1 节的 1.1，换模型厂商（9 家 + 自建网关）见第 2 节的 2.1\~2.10。这些备用段落默认是注释状态，用哪段就把主流程里对应的段删掉再取消注释。
-- **要改的只有 8 处：** 模板里用 `[REQUIRED]` 标出（库的标识 `source_id`、地址、端口、库名、账号、密码，以及模型的 `model`、`api_key`）。模型的 `provider` 一填，地址就跟着定了，`base_url` 只有自建网关才需要。
+- **只有一份模板：** `examples/runtime.example.yaml` 装下了全部配置——主流程用 MySQL + DeepSeek，多库布局见第 1 节的 1.1，换模型厂商（8 家 + 自建网关）见第 2 节的 2.1\~2.9。这些备用段落默认是注释状态，用哪段就把主流程里对应的段删掉再取消注释。
+- **要改的只有 9 处：** 模板里用 `[REQUIRED]` 标出——库的标识 `source_id`、地址、端口、库名、账号、密码，以及模型的 `model`、`api_key`、`base_url`。模板里 `base_url` 之所以必填，是因为它默认带着 `provider: deepseek`；选一个地址已知的 `provider` 后这一行可以删掉，地址由 `provider` 推出，只有 `generic` 自建网关才必须自己写。
 - **密码与密钥是明文：** 直接写在 `coder.yaml` 里，该文件已在 `.gitignore` 中，不会被提交。若你更习惯环境变量，可把 `password:`/`api_key:` 换成 `password_env:`/`api_key_env:` 再导出变量。
 - **路径规则：** 配置文件里的相对路径（如 `runtime.workspace`）按**配置文件所在目录**解析；命令行参数（`--output`、`--semantic`、`--input`）按**你执行命令时所在目录**解析。模板写的是 `./content`，复制到根目录后正好是 `<仓库根>/content`。
 - **`--request` 的 JSON 走另一套规则：** 其中的 `semantic_file`、`sql_file` 相对 `runtime.workspace` 解析，不是当前目录。
@@ -229,18 +229,19 @@ cp examples/runtime.example.yaml coder.yaml
 
 | 字段                | 含义        | 怎么填                                                                                                                                          |
 | ----------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider`        | 厂商标识（可选）  | 决定厂商私有参数怎么传。`deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`；不填则按地址和模型名自动判断         |
+| `provider`        | 厂商标识（可选）  | 决定厂商私有参数怎么传。`deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `xiaomi` / `generic`；不填则按地址和模型名自动判断         |
 | `base_url`        | 模型服务地址（可选） | **可以不填。** 选已知 `provider` 时地址由预设给出；只有 `generic`（自建网关、vLLM、Ollama、one-api）才必须自己写。写的时候**不要带 `/chat/completions`**，程序会自己拼 |
 | `model`           | 模型名       | 必须与账号下可用的模型完全一致，区分大小写                                                                                                                        |
 | `api_key`         | 密钥        | 直接填 `sk-` 开头的密钥。也支持改用 `api_key_env: 变量名`（二选一）                                                                                                |
-| `timeout_seconds` | 单次调用时长上限  | 默认 120；默认带思考的模型（MiniMax、GLM、混元）建议 180\~300                                                                                                   |
-| `json_mode`       | 是否要求结构化输出 | 默认 `true`；个别网关不支持 `response_format: json_object` 时改成 `false`                                                                                 |
+| `timeout_seconds` | 单次调用时长上限  | 默认 120；默认带思考的模型（MiniMax、GLM）建议 180\~300                                                                                                   |
+| `protocol`        | 结构化调用协议（可选） | 默认按厂商：`deepseek`/`openai` 走 `responses`（`text.format` + `json_schema` 严格校验）；其它厂商与自建网关走 `chat`（`response_format`）。可显式写 `responses` 或 `chat` |
+| `json_mode`       | 是否要求结构化输出 | 仅 `chat` 协议使用；默认 `true`，个别网关不支持 `response_format: json_object` 时改成 `false` |
 
-`provider` 也接受几个更常见的别名：`moonshot`（=kimi）、`ark`（=doubao）、`dashscope`（=qwen）、`zhipu`（=glm）、`tencent`（=hunyuan）、`mimo`（=xiaomi）、`openai_compatible`（=generic）。
+`provider` 也接受几个更常见的别名：`moonshot`（=kimi）、`ark`（=doubao）、`dashscope`（=qwen）、`zhipu`（=glm）、`mimo`（=xiaomi）、`openai_compatible`（=generic）。
 
-本程序**不会主动开启厂商的深度思考**：`provider` 只影响两件事——DeepSeek 会被显式要求关闭思考，OpenAI 推理模型会改用 `developer` 角色；其余厂商按其默认行为执行，所以「同一个模型有时很慢」通常是它在默认思考。配置里没有开思考的开关。
+本程序**不会主动开启厂商的深度思考**：`provider` 只影响两件事——DeepSeek、MiniMax 与豆包会被显式要求关闭思考，OpenAI 推理模型会改用 `developer` 角色；其余厂商按其默认行为执行，所以「同一个模型有时很慢」通常是它在默认思考。配置里没有开思考的开关。
 
-`base_url` 是最容易填错的一处，9 家厂商的现成范本集中在[模型接入](#模型接入url协议与填写范本)；选 `provider` 的话这一行不用写，也就不存在填错。
+`base_url` 是最容易填错的一处：地址前缀规则与 8 家厂商的现成范本都在 `examples/runtime.example.yaml` 第 2 节的 2.1\~2.9 里；选已知 `provider` 的话这一行可以直接删掉，地址自动生效，也就不存在填错。前缀写错的表现是 HTTP 404 或 `model not found`。
 
 **模型段也可以全部走环境变量。** 配置文件仍然负责数据库和工作区，下面四个变量覆盖 `llm` 段，共享的配置文件里就不必带密钥：
 
@@ -263,10 +264,20 @@ export CODER_LLM_API_KEY=sk-...
 | `runtime.language`       | 输出语言   | `chinese` / `english`                                         |
 | `runtime.mode`           | 工作模式   | `ordinary` 直接产出 SQL；`plan` 先出查询计划、经你确认后再写                     |
 | `runtime.coding_profile` | 编码侧重   | `general` 通用；`sp` 存储过程与复杂脚本                                   |
-| `memory.enabled`         | 记忆开关   | 默认 `false`：不写入也不注入。需要累积业务口径时改为 `true`，或在设置页打开「记忆模式」                |
+| `memory.enabled`         | 记忆开关   | 默认 `false`：不读也不写。需要累积业务口径时改为 `true`，或在设置页打开「记忆模式」。开启即写入，关闭即不读也不写，没有第三种状态 |
 | `memory.project_id`      | 记忆分区   | 单库时可与 `source_id` 对齐；多库时用同一个项目名（如 `demo`），库之间由 `source_id` 区分 |
 | `memory.actor_id`        | 操作者标识  | 自取，如 `local-user`                                             |
 | `memory.timezone`        | 记忆时区   | 如 `Asia/Shanghai`                                             |
+
+**data_access / scan 段（可原样保留）**
+
+| 字段 | 含义 | 怎么填 |
+| --- | --- | --- |
+| `data_access.max_rows` | 单次查询返回行数上限 | 默认 100，也就是第 8 步里 `returned` 的上限；评审真要看更多行时才调大 |
+| `data_access.max_result_bytes` | 单次查询结果字节上限 | 默认 1 MB（`1048576`） |
+| `data_access.sampling_enabled` | 是否允许模型读取真实样本行 | 默认 `false`；生产数据建议保持关闭 |
+| `scan.reader.sample_size` | 每张表抽样多少行来推断枚举与取值分布 | 默认 2000；写 `0` 关闭抽样 |
+| `scan.generator.language` | 写进语义文件里的描述语言 | `english` 或 `chinese` |
 
 ### 第 6 步：验证数据库（只连库，不调模型）
 
@@ -368,7 +379,7 @@ coder debug --config coder.yaml --session <session_id> --main
 
 1. **模型服务**：选择供应商，填写模型名与 API Key，点「测试连接」确认可用后保存。
 2. **数据库连接**：添加只读账号，点「保存并生成语义文件」，语义文件写进 `content/semantic/`。
-3. **记忆模式**：设置页底部的开关，默认关闭；需要累积业务口径时再打开。
+3. **记忆模式**：设置页可开启或关闭。关闭时不读也不写；开启后自动累积口径与偏好。
 4. **新建工作区**：数据主题选上一步生成的库，即可开始提问。
 
 配置写入桥接启动时指定的文件（不指定则为仓库根目录的 `runtime.private.yaml`，首次启动自动生成，已在 `.gitignore` 中）。此后命令行与 Web 界面读写同一份文件，不存在两套配置。启动方式见 [Web 界面](#web-界面)。
@@ -385,7 +396,7 @@ coder debug --config coder.yaml --session <session_id> --main
 | `Missing llm configuration fields`                             | llm 段缺 `model`，或 `provider: generic` 却没写 `base_url`                                                     | 补上 `model`；自建网关再补 `base_url`                                                          |
 | `Unsupported llm.provider`                                     | `provider` 不在支持列表                                                                                                     | 按报错里给出的 `supported` 列表改，或直接删掉该行                                                      |
 | `runtime config version must be 1`                             | 文件头 `version` 不是 1                                                                                                    | 改成 `version: 1`                                                                      |
-| HTTP 404，或 `model not found`                                   | `base_url` 多写了 `/chat/completions`、路径前缀不对（漏了 `compatible-mode`、填了 `/api/v1` 而非 `/api/paas/v4`），或 `model` 名不在账号下/拼写不一致 | 按[模型接入](#模型接入url协议与填写范本)的表格逐字核对地址与模型名                                                |
+| HTTP 404，或 `model not found`                                   | `base_url` 多写了 `/chat/completions`、路径前缀不对（漏了 `compatible-mode`、填了 `/api/v1` 而非 `/api/paas/v4`），或 `model` 名不在账号下/拼写不一致 | 对照 `examples/runtime.example.yaml` 第 2 节 2.1\~2.9 对应厂商的段落逐字核对地址与模型名                                    |
 | HTTP 401 / `Authentication failed`                             | Key 错、复制不全、带了空格，或 Key 与服务地址不配套                                                                                        | 重新复制；小米按量付费 Key（`sk-`）与 Token Plan Key（`tp-`）必须与各自地址成套                               |
 | `Configured LLM request failed: Connection error`              | 网络不通、代理拦截、地址不可达                                                                                                       | 先用 curl 测同一个地址；公司网络需配代理                                                              |
 | `Configured LLM request deadline exceeded`                     | 模型响应慢于 `timeout_seconds`                                                                                              | 调大 `timeout_seconds`（默认带思考的模型给 300）                                                  |
@@ -447,73 +458,7 @@ python server/bridge.py --port 8777      # 无需 --config：首次启动自动�
 
 界面提供 SQL 编辑与格式化、对话式生成与修改、澄清卡片、计划审核、版本历史与恢复、只读结果表格、差异复核、会话列表与创建（“数据主题”对应配置中的数据库）。
 
-## 模型接入：URL、协议与填写范本
 
-`llm` 段只有一件事要理解：**填哪一家的地址、填到哪一级**。下面把这两件事拆开说清。
-
-本程序只实现 OpenAI Chat Completions 一种接口（`POST /chat/completions`），`llm` 段不再提供协议字段：请求地址由 `provider` 的预设给出（`generic` 时才看 `base_url`），厂商差异同样由 `provider` 表达。
-
-### provider：说的是厂商，决定厂商私有参数怎么传
-
-`provider` 建议填写。它做两件事：**决定请求地址**（每个厂商的预设地址见下表，选它就不用抄 URL），以及决定厂商私有参数怎么处理——DeepSeek 会被显式要求关闭思考（`extra_body.thinking`），OpenAI 推理模型会改用 `developer` 角色、并在开启思考时携带 `reasoning_effort`，其余厂商按普通 Chat Completions 处理。
-
-不填 `provider` 就必须自己写 `base_url`，此时程序按地址与模型名自动判断厂商（地址或模型名含 `deepseek` 视为 DeepSeek，`gpt-5`/`o1`/`o3`/`o4` 视为 OpenAI，其余按通用处理）。**用第三方网关时请显式写 `provider: generic`**：网关地址里常带 `deepseek` 字样，自动判断会给一个本来不吃该参数的端点多发一个字段。
-
-### base\_url：只有自建网关才需要填
-
-选已知 `provider` 时这一行可以不写，地址来自下面的预设表；要自己写（`generic`）时，规则如下。程序用 OpenAI SDK 发请求，会在 `base_url` 末尾自动拼 `/chat/completions`。因此：
-
-- 表里给到哪一级就填到哪一级。`/v1`、`/v3`、`/compatible-mode/v1` 这些**该有就得有**——SDK 不会替你补，也不会替你删；
-- 但 `/chat/completions` 一定不要自己加，否则会拼成两遍。
-
-|   | 写法                                                                   | 结果                                                 |
-| - | -------------------------------------------------------------------- | -------------------------------------------------- |
-| ✗ | `https://api.deepseek.com/chat/completions`                          | 实际请求变成 `.../chat/completions/chat/completions`，404 |
-| ✗ | `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions` | 同上，404                                             |
-| ✗ | `https://open.bigmodel.cn/api/v1`                                    | 那是 Responses 协议入口，不是 Chat Completions，404          |
-| ✗ | `https://api.openai.com`                                             | 少了 `/v1`，SDK 不会补，404                               |
-| ✓ | `https://api.deepseek.com`                                           | 请求 `https://api.deepseek.com/chat/completions`     |
-| ✓ | `https://dashscope.aliyuncs.com/compatible-mode/v1`                  | 请求 `.../compatible-mode/v1/chat/completions`       |
-
-由程序自动识别和处理的部分：
-
-- **`/chat/completions`** —— 自动追加，你不要写；本程序只走这一条接口路径。
-- **结尾多余的 `/`** —— 自动去掉（`https://api.deepseek.com/v1/` 可用，但建议不带斜杠）。
-- **`/responses`、`/messages`、`/anthropic`、`/embeddings`** —— 属于别的协议，本项目不走这些入口，写进去只会 404。
-- **`?api-version=...` 之类的查询串** —— 不支持，只填纯净地址。
-
-需要你自己保证的：域名与路径前缀必须与厂商文档给的一致（例如百炼的 `compatible-mode`、智谱的 `api/paas/v4`、方舟的 `api/v3` 都不能省或改）。
-
-### 9 家厂商的地址与模型名
-
-下表按 2026-11 官方模型列表整理。模型名会随厂商迭代变化，**以控制台/官方模型列表为准**；`base_url` 的形态是稳定的。
-
-| 厂商          | provider   | base\_url（选 provider 时自动生效）                                                                         | model 示例                                        |
-| ----------- | ---------- | --------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| OpenAI      | `openai`   | `https://api.openai.com/v1`                                                             | `gpt-5.2`、`gpt-5.2-chat-latest`                 |
-| DeepSeek    | `deepseek` | `https://api.deepseek.com`                                                              | `deepseek-v4-flash`、`deepseek-v4-pro`           |
-| Kimi（月之暗面）  | `kimi`     | `https://api.moonshot.cn/v1`                                                            | `kimi-k2.6`、`kimi-k2.5`                         |
-| 豆包（火山方舟）    | `doubao`   | `https://ark.cn-beijing.volces.com/api/v3`                                              | `doubao-seed-2-1-pro-260915` 或接入点 `ep-xxxxxxxx` |
-| MiniMax     | `minimax`  | `https://api.minimaxi.com/v1`                                                           | `MiniMax-M2.7`、`MiniMax-M3`                     |
-| Qwen（阿里云百炼） | `qwen`     | `https://dashscope.aliyuncs.com/compatible-mode/v1`                                     | `qwen3.8-max`、`qwen3.8-flash`                   |
-| GLM（智谱）     | `glm`      | `https://open.bigmodel.cn/api/paas/v4`                                                  | `glm-5`、`glm-5.3`                               |
-| 混元 HY（腾讯）   | `hunyuan`  | `https://api.hunyuan.cloud.tencent.com/v1` 或 `https://tokenhub.tencentmaas.com/v1`      | `hy4`、`hy4-flash`、`hy3`                         |
-| 小米 MiMo     | `xiaomi`   | `https://api.xiaomimimo.com/v1`（Token Plan 为 `https://token-plan-cn.xiaomimimo.com/v1`） | `mimo-v2.6-pro`、`mimo-v2.6-flash`               |
-
-换厂商时：把 `coder.yaml` 里的 `llm` 段整段替换。`examples/runtime.example.yaml` 第 2 节的 2.1~2.10 按同样的顺序给了 OpenAI、DeepSeek、Kimi、豆包、MiniMax、Qwen、GLM、混元、小米、自建网关共 10 段可直接复制的写法——取消注释前先把主流程里那段 `llm:` 删掉，否则 YAML 重复键会被静默覆盖。
-
-各家的坑集中在地址路径和 Key 的配对：
-
-- **OpenAI：** `/v1` 必须带（漏了程序不会补）；`gpt-5.2` 属推理模型，程序会用 `developer` 角色，`gpt-5.2-chat-latest` 按 `system` 角色调用。
-- **DeepSeek：** `/v1` 可带可不带；`deepseek-chat` / `deepseek-reasoner` 已于 2026-07 下线，改用 `deepseek-v4-flash` / `deepseek-v4-pro`；`provider: deepseek` 时程序会显式关闭思考。
-- **Kimi：** 只填 `/v1`，不要填 `/anthropic`（Anthropic 协议）或 `/v1/responses`。
-- **豆包：** 路径是 `api/v3` 而不是 `v1`；用推理接入点时 `model` 填 `ep-` 开头的 ID；其它地域把 `cn-beijing` 换成对应地域。
-- **MiniMax：** 域名结尾是 `minimaxi.com`（不是 `api.minimax.chat`）；M2/M3 默认带思考，`timeout_seconds` 给足 300。
-- **Qwen：** `compatible-mode` 不能省；`https://dashscope.aliyuncs.com/api/v1` 是原生协议，不是 OpenAI 兼容入口。
-- **GLM：** Chat Completions 用 `api/paas/v4`；`api/v1` 是 Responses 协议、`api/anthropic` 是 Anthropic 协议。
-- **混元：** 两个地址二选一（混元兼容接口或 TokenHub 网关）；默认 5 个并发，排队时表现为「很慢」而不是报错。
-- **小米：** 按量付费的 `sk-` Key 配 `https://api.xiaomimimo.com/v1`，Token Plan 的 `tp-`/`ttp-` Key 配 `https://token-plan-cn.xiaomimimo.com/v1`，两者不能混搭。
-- **自建网关：** 写 `provider: generic`，避免地址里带 `deepseek` 被误判；网关不认 `response_format: json_object` 时加 `json_mode: false`。
 
 ### 多数据库配置
 
@@ -558,6 +503,93 @@ databases:
 
 完整写法见 `examples/runtime.example.yaml` 第 1 节的「1.3 多个库」（取消注释前先删掉主流程里的 `database:` 段）。
 
+## 记忆
+
+记忆让下一次提问不必从头解释：上次定下的口径、你习惯的产出方式，会在生成 SQL 时作为上下文一起交给模型。它按库分目录存放：口径和偏好在 `content/<工作区>/memory/<source_id>/` 下，是两个纯文本文件——`preferences.md`（个人偏好）和 `memory.md`（口径定义），可直接阅读和手改；任务摘要按「窗口 / 日期」另外落在同一库目录的子目录里。
+
+### 三类内容，各管一件事
+
+| 内容 | 存在哪 | 是否跨会话生效 | 举例 |
+| --- | --- | --- | --- |
+| **任务摘要**（daily） | `content/<工作区>/memory/<source_id>/<窗口>/<日期>.md` | 作为历史可检索，不直接注入 | 「12-08 问了总 GMV，最终按 total_price − tax 口径交付」 |
+| **口径定义**（definition / constraint） | `memory.md` | 是，新的覆盖旧的 | 「GMV 自 2026-02-08 起按 `total_price − tax` 计，含税」 |
+| **个人偏好**（preference） | `preferences.md` | 是 | 「回答先给结论，再给 SQL」「字段名保持英文原样」 |
+
+三者的边界是刻意的，决定什么该记、什么不该记：
+
+- **口径定义只收从表结构里查不到的业务事实**——指标怎么算、什么算有效订单、哪个时间口径为准。字段类型、枚举含义、查询结果、生成的 SQL 本身都不进口径：这些从语义文件和数据库随时能拿到，记下来只会过期。
+- **个人偏好只收长期协作方式**——回答语言、呈现顺序、术语习惯。单次提问里的筛选条件、日期范围、分组方式、单位、临时算法属于那一轮，不写进偏好。系统也不会反过来问你「这个调整要不要长期生效」。
+- **任务摘要负责过程**。中途的澄清、反问、计划审核都算同一个任务，结束时统一总结一次，不按轮次碎片化。
+
+还有两个容易混淆的点：
+
+- **数据库事实与业务口径分开**。能算出库存、能读到 SQL，不等于用户定义过补货策略。前者是查询结果，后者才是口径。
+- **权威定义不重复记**。语义文件、已有口径里已经写清楚的内容不会再存一份；工具临时不可用，也不等于它的信息应该变成长期记忆。
+
+### 怎么写进去
+
+**自动积累**：开启记忆后，每个任务在成功、失败或取消结束时登记一次后台联合总结，一次性产出任务摘要、口径和偏好。总结只认用户原话——用户选中的澄清选项算确认，助手自己的结论、工具输出、任务成功都不算授权。改动口径必须引用提出它那条消息的原文 ID。
+
+任务结束时如果模型或文件服务暂时失败，任务数据不丢，下一次运行或 `coder recover` 会继续处理。CLI 在打印完业务结果后留最多 60 秒做后台收尾，不占用你的等待时间。
+
+**手动编辑**：两个文件都能直接改。Web 设置页提供带校验的编辑器（见 [Web 界面指南](web/docs/web-interface-guide.zh-CN.md) 第 2.4 节），也可以直接用文本编辑器改磁盘上的文件。
+
+`preferences.md` 的格式是一行一条：
+
+```markdown
+# shopus 用户偏好
+
+- 回答先给结论，再给 SQL
+- 时间字段一律用中文说明，不要用 T-1 这类缩写
+```
+
+以 `- ` 开头才算一条，空行和 `#` 开头的行不生效，单条不超过 300 字，重复条目会被拒绝保存。
+
+`memory.md` 按小节组织：
+
+```markdown
+# shopus 长期口径
+
+## 口径｜GMV
+- 定义：有效订单的 total_price 减去 tax，自 2026-02-08 起生效
+- 有效：2026-02-08 ~ 未限定（依据：业务确认）
+- 修订：v3，记录于 2026-12-08，来源：手动编辑
+
+## 约束｜订单状态
+- 定义：status = 0 表示有效订单，1 取消、2 退款
+```
+
+小节标题必须写成 `## 口径｜名称` 或 `## 约束｜名称`，名称不能重复；`- 定义：` 必填，`- 有效：`、`- 修订：` 可省略，省略时按「未限定、v1」处理。
+
+**手改只改定义正文**。保存时名称是匹配依据：改了名字等于删掉旧口径、建一条新口径；删掉整节等于废止该口径。有效期和修订历史由系统维护，不随手改内容覆盖——这样「这条口径什么时候改过、依据是什么」不会因为一次改写就丢失。
+
+### 什么时候读、怎么用
+
+每轮提问开始时，系统会把当前库的口径、偏好，加上相关但尚未归档的最近几轮原话和结果，一起作为 `memory_context` 注入模型。同时会给模型一段约束说明，大意是：
+
+- 当前这轮的明确指令和澄清答复优先于记忆；
+- 偏好按记忆执行，除非当前指令或设置另作规定；
+- 记忆维护不能阻塞 SQL 交付，没拿到落库回执就不宣布「已保存」。
+
+日期缺失表示历史边界未知，不是「一直有效」的另一种说法。
+
+### 开关与查看
+
+记忆默认关闭。关闭状态下不读也不写，会话、版本、调试证据照常保留，只是不积累跨会话内容。开启后改动立即写入配置（`memory.enabled`），无需重启，已打开的会话从下一轮开始按新状态处理。
+
+命令行查看：
+
+```bash
+coder memory show                          # 当前库的全部口径与偏好
+coder memory show --type preference        # 只看偏好
+coder memory show --type daily             # 只看任务摘要
+coder memory show --as-of 2026-12-01            # 看 12-01 当时生效的口径
+coder memory show --id <记录ID> --history        # 看某条口径的全部修订
+coder memory forget --id <记录ID>          # 删除单条
+```
+
+数据库里 SQLite 保存权威记录，Markdown 文件是从它渲染出来的视图，可以随时重建。
+
 ## 项目结构
 
 ```text
@@ -579,7 +611,7 @@ content/              运行时工作区（会话、版本、记忆、事件）
 
 ## 命令参考
 
-`scan`、`run`、`chat`、`resume`、`debug` 必须给出 `--config coder.yaml`（或设环境变量 `CODER_CONFIG`）——数据库连接与模型端点都从它读。其余命令（`status`、`history`、`restore`、`import`、`export`、`recover`、`memory`）也可以用 `--workspace <目录>` 指向已有运行数据的目录。
+`scan`、`run`、`chat`、`resume`、`regenerate`、`debug` 必须给出 `--config coder.yaml`（或设环境变量 `CODER_CONFIG`）——数据库连接与模型端点都从它读。其余命令（`status`、`cancel`、`history`、`restore`、`import`、`export`、`recover`、`memory`）也可以用 `--workspace <目录>` 指向已有运行数据的目录。
 
 | 命令              | 用途                  | 主要参数                                                                                                                        |
 | --------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -587,6 +619,7 @@ content/              运行时工作区（会话、版本、记忆、事件）
 | `run`           | 建立窗口或继续提问           | `--window`（`--request` 时可省略）、`--semantic`、`--mode`、`--coding-profile`、`--language`、`--format`                               |
 | `chat`          | 终端交互式多轮会话           | `--window`、`--semantic`；需 TTY                                                                                               |
 | `resume`        | 提交澄清答复、审核计划、继续中断的操作 | `--request`（见 `examples/resume.request.json`）                                                                               |
+| `regenerate`    | 把窗口重置到干净状态后重开 | `--window`（必填）、`--question`（默认沿用该窗口第一个问题）或 `--blank`、`--keep-memory`、`--request`                                    |
 | `status`        | 查询运行或会话状态           | `--run` / `--session`、`--events`（仅 `--run` 下有效）、`--after-sequence`                                                          |
 | `cancel`        | 取消正在运行的操作           | `--run`                                                                                                                     |
 | `debug`         | 只读执行 SQL            | `--sql-file`（需配 `--semantic` 定库）/ `--session`、`--main` / `--range` / `--cte` / `--branch`、`--row-limit`、`--timeout-seconds` |
@@ -598,7 +631,7 @@ content/              运行时工作区（会话、版本、记忆、事件）
 | `memory show`   | 查看业务记忆              | `--database`、`--type`、`--query`、`--history`、`--as-of`                                                                       |
 | `memory forget` | 删除单条记忆              | `--id` / `--request`                                                                                                        |
 
-输出默认为 JSON（`chat` 为纯文本）。`--format jsonl` 下，`run` 与 `resume` 逐行输出事件，其余支持该开关的命令只输出最终结果行。
+输出默认为 JSON（`chat` 为纯文本）。`--format jsonl` 下，`run`、`resume`、`regenerate`、`scan`、`debug`、`recover` 逐行输出事件，其余命令只输出最终结果。
 
 退出码：`0` 成功、`1` 运行失败、`2` 请求不合法、`3` 等待人工决定、`4` 模型或数据库错误、`5` 部分完成或 I/O 错误、`130` 已取消。
 
@@ -621,7 +654,7 @@ content/              运行时工作区（会话、版本、记忆、事件）
 - **是否必须使用规划模式？** 不必。普通模式直接产出 SQL；规划模式适用于结构复杂或需事先确认口径的场景。
 - **多个数据库如何区分？** 以 `source_id` 区分，`databases` 的键名须与之一致；会话在创建时绑定其中之一，后续不跨库切换。
 - **怎么判断配置改对了没有？** 分两步：`coder scan` 只连数据库，过了说明库的配置没问题；再跑 `coder run`，过了说明模型端点也没问题。两处报错不会互相掩盖。
-- **换一个模型要改哪几行？** 只改 `llm` 段：`provider`、`base_url`、`model`、`api_key` 四个值。范本见[模型接入](#模型接入url协议与填写范本)。
+- **换一个模型要改哪几行？** 只改 `llm` 段：`provider`、`base_url`、`model`、`api_key` 四个值。范本见 `examples/runtime.example.yaml` 第 2 节 2.1\~2.9。
 - **配置里能直接写密码吗？** 默认就是直接写（`password:` / `api_key:`），复制模板填完即可运行。`coder.yaml` 已被 `.gitignore` 排除；若要与他人共享同一份配置，再改用 `*_env` 指向环境变量或 `*_file` 指向单独文件。
 
 <br />

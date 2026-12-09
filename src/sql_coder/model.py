@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from openai import OpenAI, OpenAIError
 from .agent.json_repair import (MAX_DECISION_CHARS, close_unbalanced_json, strip_fence,
@@ -10,8 +11,9 @@ from .serialization import json_default
 
 # Chat Completions is the only protocol, so every vendor below is reached over the same
 # transport. `provider` only selects how the reasoning switch is expressed on that call:
-# DeepSeek reads `extra_body.thinking`, OpenAI reads `reasoning_effort` on its reasoning models,
-# and the remaining vendors are plain Chat Completions endpoints with nothing extra to send.
+# DeepSeek, MiniMax and Doubao read `extra_body.thinking`; OpenAI reads `reasoning_effort` on its
+# reasoning models; GLM has a dial but no switch (see GLM_EFFORTS); the remaining vendors are plain
+# Chat Completions endpoints with nothing extra to send.
 # Aliases exist because users name the same vendor by product (ark, dashscope) or by company.
 PROVIDERS = {
     "openai": "openai",
@@ -21,13 +23,20 @@ PROVIDERS = {
     "qwen": "qwen", "dashscope": "qwen",
     "glm": "glm", "zhipu": "glm",
     "minimax": "minimax",
-    "hunyuan": "hunyuan", "tencent": "hunyuan",
     "xiaomi": "xiaomi", "mimo": "xiaomi",
     # Self-hosted gateways (vLLM, Ollama, one-api) and any other OpenAI-compatible endpoint.
     "generic": "generic", "openai_compatible": "generic",
 }
 THINKING_EFFORTS = ("low", "medium", "high")
 DEFAULT_THINKING_EFFORT = "high"
+
+# GLM-5.2+ cannot turn thinking off — `disabled` is rejected with 1210 — so the only lever left
+# is its own three-level dial, which reads low/high/max rather than low/medium/high. Leaving it
+# unset means `max`, and that alone is several× slower than `low` on a planner-sized payload.
+GLM_EFFORTS = {"low": "low", "medium": "high", "high": "max"}
+# Planner decisions and JSON calls never need a trace. GLM still reasons for them, so it is asked
+# for the shortest one instead of the vendor default.
+PLANNER_EFFORT = "low"
 
 # The repair call sees the failed text and the parser error and may only fix structure: a model
 # that regenerates the decision would silently replace the planner's reasoning, which is worse
@@ -170,8 +179,32 @@ def _decode_decision(raw_text, error):
     return None
 
 
+# MiniMax answers with its trace inline (`<think>...</think>`) unless the switch below turns it
+# off. The tags are stripped on every call anyway (a gateway can drop the parameter), but the
+# switch is what keeps the trace off the content channel in the first place.
+INLINE_THINK = re.compile(r"^\s*<think\b[^>]*>[\s\S]*?(?:</think\s*>|$)\s*", re.I)
+
+
+def strip_inline_think(text):
+    """Drop a leading `<think>...</think>` block a vendor wrote inline instead of its own channel.
+
+    An unterminated block is cut to the end of the text: everything after it is reasoning, and
+    keeping it would hand prose to the decision parser or the SQL extractor. A tag that appears
+    past the head of the answer is content (the user may be talking about `think`), so only a
+    block that starts the text is removed.
+    """
+    if not isinstance(text, str) or "<think" not in text.lower():
+        return text
+    return INLINE_THINK.sub("", text, count=1)
+
+
 class ModelClient:
-    """User-configured Chat Completions transport over the OpenAI SDK; no request retries."""
+    """User-configured transport over the OpenAI SDK; no request retries.
+
+    Structured calls use the Responses API with `text.format`, so a JSON Schema is enforced by
+    the transport before the text reaches the decision parser. Plain text streams stay on Chat
+    Completions: the UI consumes `delta.content`, and the Responses event names differ.
+    """
     def __init__(self, config, token=None, log=None):
         self.config, self.token, self.log = config, token, log
         # A provider is enough to reach a hosted API: the preset carries the base URL, so a
@@ -191,6 +224,10 @@ class ModelClient:
         # `json_mode` exists for the gateways that reject `response_format: json_object`; the
         # planner and memory paths already tolerate a plain-text reply through the repair pass.
         self.json_mode = bool(self.values.get("json_mode", True))
+        declared_protocol = str(self.values.get("protocol") or "").strip().lower()
+        self.protocol = declared_protocol or ("responses" if self.provider in ("deepseek", "openai") else "chat")
+        if self.protocol not in ("responses", "chat"):
+            raise ContractError("llm.protocol must be responses or chat", value=self.protocol)
         self.thinking_effort = _effort(self.values.get("thinking_effort") or DEFAULT_THINKING_EFFORT)
 
     def _provider(self):
@@ -212,9 +249,35 @@ class ModelClient:
         return "generic"
 
     def _provider_reasons(self):
-        if self.provider == "deepseek":
+        # GLM-5.2+ always reasons; it is listed here so the effort dial below is sent even when
+        # the caller did not ask for thinking, rather than leaving the vendor default (`max`).
+        if self.provider in ("deepseek", "minimax", "doubao"):
             return True
-        return self.provider == "openai" and _is_openai_reasoning(self.model)
+        return self.provider == "glm" or (self.provider == "openai" and _is_openai_reasoning(self.model))
+
+
+    def _responses_input(self, system, prompt):
+        # OpenAI reasoning models take instructions from `developer`; `system` is rejected there.
+        role = "developer" if self.provider == "openai" and self.reasoning else "system"
+        return [{"role": role, "content": system}, {"role": "user", "content": prompt}]
+
+    @staticmethod
+    def _response_text(response):
+        text = getattr(response, "output_text", None)
+        if text:
+            return text
+        parts = []
+        for item in getattr(response, "output", None) or []:
+            for part in getattr(item, "content", None) or []:
+                if getattr(part, "type", None) == "output_text":
+                    parts.append(getattr(part, "text", ""))
+        return "".join(parts)
+
+    @staticmethod
+    def _format(schema, name="decision"):
+        if not schema:
+            return {"type": "json_object"}
+        return {"type": "json_schema", "name": name, "schema": schema, "strict": True}
 
     def _log(self, record):
         # Every model call leaves one raw output record; callers only pass a tag, the sink owns
@@ -234,12 +297,27 @@ class ModelClient:
         if thinking:
             if not self.reasoning:
                 raise ContractError("llm.model does not support thinking", model=self.model)
-            request["reasoning_effort"] = effort
-            if self.provider == "deepseek":
+            if self.provider == "glm":
+                # The switch cannot be turned on or off at GLM (1210: "该模型始终思考"), only dialled.
+                request["reasoning_effort"] = GLM_EFFORTS[effort]
+            else:
+                request["reasoning_effort"] = effort
+            if self.provider in ("deepseek", "doubao"):
+                # A plain on/off. Doubao rejects `auto` outright on the seed models.
                 request["extra_body"] = {"thinking": {"type": "enabled"}}
-        elif self.provider == "deepseek":
-            # Explicitly off: a DeepSeek endpoint can reason by default, and planner decisions
-            # never need it (the trace costs ~3s before the first token).
+            elif self.provider == "minimax":
+                # MiniMax accepts only `adaptive` or `disabled`; reasoning is on by default, so it
+                # must be stated rather than left out. `reasoning_split` moves the trace to
+                # `delta.reasoning_content` instead of inline `<think>` text.
+                request["extra_body"] = {"thinking": {"type": "adaptive"}, "reasoning_split": True}
+        elif self.provider == "glm":
+            # Thinking cannot be disabled here, so "off" means "shortest trace" instead of
+            # leaving the dial at the vendor default (`max`).
+            request["reasoning_effort"] = PLANNER_EFFORT
+        elif self.provider in ("deepseek", "minimax", "doubao"):
+            # Explicitly off: these endpoints reason by default (Doubao ignores the switch entirely
+            # when it is absent), and planner decisions never need it — measured ~6× slower on
+            # Doubao, and MiniMax writes the trace inline into the content the parser reads.
             request["extra_body"] = {"thinking": {"type": "disabled"}}
         return request
 
@@ -260,6 +338,40 @@ class ModelClient:
         # configured budget in total.
         deadline = time.monotonic() + self.timeout
         client = self._client()
+        if self.protocol == "responses" and not enabled:
+            prompt = request["messages"][1]["content"]
+            complete, output = False, []
+            try:
+                stream = client.responses.create(model=self.model,
+                                                 input=self._responses_input(system, prompt), stream=True)
+            except OpenAIError as error:
+                if self.token:
+                    self.token.check()
+                raise ModelError("Configured LLM request failed: " + str(error)) from error
+            try:
+                for event in stream:
+                    if time.monotonic() >= deadline:
+                        raise ModelError("Configured LLM request deadline exceeded")
+                    if self.token:
+                        self.token.check()
+                    kind = getattr(event, "type", "")
+                    if kind == "response.output_text.delta":
+                        output.append(event.delta)
+                        yield ("content", event.delta) if yield_reasoning else event.delta
+                    elif kind.endswith("reasoning_summary_text.delta") or kind.endswith("reasoning_text.delta"):
+                        if yield_reasoning:
+                            yield ("reasoning", event.delta)
+                    elif kind == "response.completed":
+                        complete = True
+                    elif kind in ("response.failed", "response.incomplete"):
+                        raise ModelError("Model stream did not complete normally")
+                if not complete:
+                    raise ModelError("Model stream disconnected before completion")
+            finally:
+                self._log({"call": "stream", "protocol": "responses", "tag": tag, "model": self.model,
+                           "messages": _messages(request), "complete": complete,
+                           "output": _decoded("".join(output))})
+            return
         try:
             completion = client.chat.completions.create(**request)
         except OpenAIError as error:
@@ -290,8 +402,12 @@ class ModelClient:
                 if yield_reasoning and reasoning:
                     yield ("reasoning", reasoning)
                 if delta.content:
-                    output.append(delta.content)
-                    yield ("content", delta.content) if yield_reasoning else delta.content
+                    # A vendor or gateway that ignores the switch inlines `<think>` on the content
+                    # channel; the trace belongs to reasoning, never to the SQL body.
+                    content = strip_inline_think(delta.content)
+                    if content:
+                        output.append(content)
+                        yield ("content", content) if yield_reasoning else content
             if not complete:
                 raise ModelError("Model stream disconnected before completion")
         finally:
@@ -300,12 +416,29 @@ class ModelClient:
                        "messages": _messages(request),
                        "complete": complete, "output": _decoded("".join(output))})
 
-    def json(self, system, payload, tag="json"):
+    def json(self, system, payload, tag="json", schema=None):
+        if self.token:
+            self.token.check()
+        if self.protocol == "responses":
+            prompt = json.dumps(payload, ensure_ascii=False, default=json_default)
+            try:
+                response = self._client().responses.create(
+                    model=self.model,
+                    input=self._responses_input(system + " Return one JSON object.", prompt),
+                    text={"format": self._format(schema)})
+            except OpenAIError as error:
+                if self.token:
+                    self.token.check()
+                raise ModelError("Configured LLM request failed: " + str(error)) from error
+            text = self._response_text(response)
+            self._log({"call": "json", "protocol": "responses", "tag": tag, "model": self.model,
+                       "messages": [{"role": "system", "content": system + " Return one JSON object."},
+                                    {"role": "user", "content": prompt}],
+                       "output": _decoded(text)})
+            return self._parse_json(text, tag)
         request = self._request(system + " Return one JSON object.", payload, "json_object",
                                 False, self.thinking_effort)
         request["stream"] = False
-        if self.token:
-            self.token.check()
         try:
             completion = self._client().chat.completions.create(**request)
         except OpenAIError as error:
@@ -317,9 +450,12 @@ class ModelClient:
             raise ModelError("Model returned no completion choice")
         if choice.finish_reason in ("length", "content_filter"):
             raise ModelError("Model response did not complete normally")
-        text = choice.message.content or ""
+        text = strip_inline_think(choice.message.content or "")
         self._log({"call": "json", "tag": tag, "model": self.model,
                    "messages": _messages(request), "output": _decoded(text)})
+        return self._parse_json(text, tag)
+
+    def _parse_json(self, text, tag):
         try:
             return _coerce_plan_payload(text)
         except ValueError as error:
@@ -340,23 +476,39 @@ class ModelClient:
         value, so the caller reports MODEL_DECISION_INVALID instead of retrying again.
         """
         payload = {"parse_error": str(error), "invalid_decision": text}
-        request = self._request(REPAIR_INSTRUCTION, payload, "json_object", False,
-                                self.thinking_effort)
-        request["stream"] = False
         if self.token:
             self.token.check()
-        try:
-            completion = self._client().chat.completions.create(**request)
-        except OpenAIError as failure:
-            if self.token:
-                self.token.check()
-            raise ModelError("Configured LLM request failed: " + str(failure)) from failure
-        choice = completion.choices[0] if completion.choices else None
-        if choice is None:
-            raise ModelError("Model returned no completion choice")
-        repaired_text = choice.message.content or ""
+        sent = [{"role": "system", "content": REPAIR_INSTRUCTION},
+                {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=json_default)}]
+        if self.protocol == "responses":
+            try:
+                response = self._client().responses.create(
+                    model=self.model,
+                    input=self._responses_input(REPAIR_INSTRUCTION,
+                                                json.dumps(payload, ensure_ascii=False, default=json_default)),
+                    text={"format": self._format(None)})
+            except OpenAIError as failure:
+                if self.token:
+                    self.token.check()
+                raise ModelError("Configured LLM request failed: " + str(failure)) from failure
+            repaired_text = self._response_text(response)
+        else:
+            request = self._request(REPAIR_INSTRUCTION, payload, "json_object", False,
+                                    self.thinking_effort)
+            request["stream"] = False
+            try:
+                completion = self._client().chat.completions.create(**request)
+            except OpenAIError as failure:
+                if self.token:
+                    self.token.check()
+                raise ModelError("Configured LLM request failed: " + str(failure)) from failure
+            choice = completion.choices[0] if completion.choices else None
+            if choice is None:
+                raise ModelError("Model returned no completion choice")
+            repaired_text = choice.message.content or ""
+            sent = _messages(request)
         self._log({"call": "json", "tag": f"{tag}:repair", "model": self.model,
-                   "messages": _messages(request), "output": _decoded(repaired_text)})
+                   "messages": sent, "output": _decoded(repaired_text)})
         try:
             value = _coerce_plan_payload(repaired_text)
         except ValueError:
@@ -370,8 +522,9 @@ class ModelClient:
 
     def generate(self, contract, schema):
         from .core.sql_coder_contracts import extract_generated_sql
+        from .memory_content import MEMORY_CONTEXT_GUIDANCE
         text = "".join(self.stream("Generate a complete read-only SQL query in the supplied dialect. "
                                   "Use only the supplied schema, confirmed business definitions and upstream SQL. "
-                                  "Do not execute SQL. Return one SQL code block.",
+                                  "Do not execute SQL. Return one SQL code block. " + MEMORY_CONTEXT_GUIDANCE,
                                   {"contract": contract, "schema": schema}, tag="generate"))
         return extract_generated_sql({"sql": text, "status": "success"})

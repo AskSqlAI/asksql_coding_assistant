@@ -35,7 +35,6 @@ The card has four elements: **Provider**, **Model**, **Base URL** (custom provid
 | `glm` | GLM | `https://open.bigmodel.cn/api/paas/v4` |
 | `doubao` | Doubao | `https://ark.cn-beijing.volces.com/api/v3` |
 | `minimax` | MiniMax | `https://api.minimaxi.com/v1` |
-| `hunyuan` | Hunyuan | `https://api.hunyuan.cloud.tencent.com/v1` |
 | `xiaomi` | Xiaomi MiMo | `https://api.xiaomimimo.com/v1` |
 | `generic` | Custom (OpenAI-compatible) | supplied by the user |
 
@@ -86,9 +85,28 @@ The dialog provides three actions. **Test** verifies connectivity and credential
 
 ### 2.3 Memory
 
-The **Memory** switch at the bottom of the settings page governs business memory. When on, the system summarises the business definitions and query constraints that appear in a conversation — including the result conclusions confirmed in that round — stores them locally, and injects them as context into later sessions; when off, nothing is read or written.
+The **Memory** control at the bottom of the settings page is either **Off** or **On**. When on, the system summarises the business definitions and query constraints that appear in a conversation — including the result conclusions confirmed in that round — stores them locally, and injects them as context into later sessions; when off, nothing is read or written.
 
 It is off by default. With it off the system still keeps sessions, versions and debug evidence — it simply does not accumulate cross-session definitions. A change is written to the runtime configuration immediately (`memory.enabled`) and needs no bridge restart; open sessions apply it from their next request.
+
+### 2.4 Editing memory files
+
+Below that control is the memory editor, available only while memory is **On**. While it is off, the card shows a one-line note instead of an editor, since nothing is read or written then.
+
+**Choosing a database.** The chips at the top of the card list every configured connection. Memory is isolated per database — definitions, preferences and task summaries all belong to a `source_id` — so picking a chip picks whose files you are editing.
+
+**Choosing a file.** The two entries on the left are the two kinds of content.
+
+- **Preferences** (`preferences.md`): one item per line, starting with `- `. State what you want under what circumstances — answer order, terminology. The limit is 300 characters per item; blank lines and lines starting with `#` have no effect.
+- **Definitions** (`memory.md`): each section starts with `## Definition｜name` or `## Constraint｜name` — capitalised exactly, since the check is case-sensitive — with the body on a `- Definition:` line. `- Valid:` and `- Revision:` may be omitted, in which case they read as unspecified and v1. Names must be unique.
+
+**Validation and saving.** The editor checks the format on blur and again on save. Problems are listed by line number and clicking one jumps to that line; three are shown at first with the rest expandable. Nothing saves while an error remains. After a successful save the editor reloads the server-rendered text, and the header shows the file's actual path.
+
+**What a manual edit can change.** Saving matches records by name. Renaming a section is the same as deleting the old definition and creating a new one, and removing a section retires that definition. Validity dates and revision history are maintained by the system; a manual edit overwrites the definition text only, so when a definition changed and on what basis is never erased by a rewrite.
+
+**Concurrent edits.** A save carries the version the editor read. If the file changed elsewhere in the meantime — a background summary writing new memory, for instance — the save is refused with *File was updated elsewhere and has been reloaded*, and the editor loads the current content instead of overwriting it.
+
+**Unsaved work.** Switching database or file with unsaved changes asks for confirmation first, so a draft is never lost silently.
 
 ## 3. Generating the semantic file
 

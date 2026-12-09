@@ -20,6 +20,7 @@ from .core.sql_coder_contracts import CoderError, normalize_coder_answers, merge
 from .core.sql_coder_hooks import build_coder_hook_registry
 from .core.sql_coder_profiles import resolve_target
 from .agent.step import Step
+from .agent.progress import AgentProgressError
 from .debug import build_targets
 from .i18n import i18n
 from .segments import scan_sql_segments
@@ -95,7 +96,6 @@ class CoderApplication:
                "language":request.get("language",runtime.get("language","chinese")),"conversation":[]},
             request.get("window_name"))
         # The database owns its memory tree from the first run, even before any definition exists.
-        self.memory.summary(catalog.source_id)
         return session
 
     def persist_identity(self, value, name=None):
@@ -238,7 +238,7 @@ class CoderApplication:
         if run.get("turn_id"):
             turn=self.workspace.get("turn",run["turn_id"])
             if not turn.get("forgotten"):
-                turn.update(status=status, ended_at=run["ended_at"])
+                turn.update(status=status, ended_at=run["ended_at"], updated_at=run["ended_at"])
                 self.workspace.put("turn",turn["id"],turn)
         return run
 
@@ -254,6 +254,10 @@ class CoderApplication:
         receipt_key=f"{submission_kind}:{submission_id}"
         with self.accept_submission(receipt_key,request,submission_kind) as (session,run,existing):
             if existing:
+                saved_run = self.workspace.get("run", existing["run_id"])
+                if saved_run.get("turn_id"):
+                    self.memory.enqueue_summary(saved_run["turn_id"])
+                    self.memory.start_worker(lambda: self.model or ModelClient(self.config))
                 if existing.get("response"):
                     return existing["response"]
                 prior=self.workspace.get("run",existing["run_id"])
@@ -299,14 +303,6 @@ class CoderApplication:
 
             async def emit(kind,payload):
                 event=self.workspace.event(run_id,kind,payload)
-                if self.memory.daily_event(event):
-                    # The daily summary is a model call in the middle of the run; the page gets a
-                    # tool name for it so a long pause reads as "writing memory", not as a stall.
-                    await publish("tool.started",{"tool_name":"memory_daily"})
-                    try:
-                        await asyncio.to_thread(self.memory.record_event,event,lambda: model)
-                    finally:
-                        await publish("tool.finished",{"tool_name":"memory_daily"})
                 if kind=="message.start":
                     messages[payload["message_id"]]={"role":"assistant","content":""}
                 elif kind=="message.delta":
@@ -320,6 +316,7 @@ class CoderApplication:
                     window=self.workspace.get("window",session["window_id"])
                     await emit("window.created",{"window_id":window["id"],"window_name":window["name"],"session_id":session["id"]})
                 turn = self.memory.begin(run, request)
+                self.memory.start_worker(lambda: self.model or ModelClient(self.config))
                 with CancellationToken(self.workspace,run_id) as token:
                     model=self.model or ModelClient(self.config,token,self.model_sink(run_id,(turn or {}).get("id")))
                     repository.database=DatabaseAdapter(self.config,token,session["binding"]["source_id"])
@@ -359,10 +356,6 @@ class CoderApplication:
                             self.finish_run(run_id,"cancelled", execution_status="cancelled")
                             return self.complete_receipt(receipt_key,run,{"status":"cancelled",
                                 "sql_version":context.sql_version,"work_records":[],"daily":self.memory.run_daily(run_id),"artifacts":[]})
-                        if turn:
-                            turn=self.workspace.get("turn",turn["id"])
-                            turn["user_input"]=instruction
-                            self.workspace.put("turn",turn["id"],turn)
                         if pending["hook_type"]=="coder_clarification":
                             await emit("clarification.resolved", {"checkpoint_id":pending["hook_id"],
                                 "questions":context.clarification["questions"], "answers":context.clarification.get("answers", [])})
@@ -370,19 +363,22 @@ class CoderApplication:
                             await emit("plan.reviewed", {"plan_ref":f"plan_v{pending['plan_version']}",
                                 "checkpoint_id":pending["hook_id"], "status":resolved.status,
                                 "origin":pending.get("origin", "generated")})
-                    if turn:
-                        turn=self.workspace.get("turn", turn["id"])
-                        if request.get("action")!="continue":
-                            turn["user_input"]=instruction
-                        self.workspace.put("turn",turn["id"],turn)
-                    memory_context = (await asyncio.to_thread(self.memory.prepare, turn["id"], instruction, model)
-                                      if turn else {})
+                    try:
+                        memory_context = (await asyncio.to_thread(self.memory.prepare, turn["id"], instruction)
+                                          if turn else {})
+                    except (ContractError, sqlite3.OperationalError, OSError) as failure:
+                        logger.warning("Memory read deferred: %s", failure)
+                        memory_context = {"definitions": [], "preferences": [],
+                                          "current_task_messages": (turn or {}).get("messages", []),
+                                          "diagnostics": [{"status": "error", "error": str(failure),
+                                                           "next_action": "Retry memory search if needed; use current user instructions."}]}
                     session=repository.session()
                     snapshot=memory_context.get("definitions", [])
                     constraints=memory_context.get("query_constraints", [])
                     session["memory_refs"]=[r["id"] for r in [*snapshot, *constraints] if r.get("id")]
                     self.workspace.put("session",session["id"],session)
                     catalog=SemanticCatalog(session["semantic"],source_id=session["binding"]["source_id"],dialect=session["binding"]["dialect"])
+                    catalog.schema["memory_context"]=memory_context
                     catalog.schema["business_memory"]=snapshot
                     catalog.schema["query_constraints"]=constraints
                     if turn:
@@ -412,11 +408,11 @@ class CoderApplication:
                     try:
                         result=await agent.agent.run(user_question=instruction,on_event=emit,
                             task_id=run_id,chat_id=session["id"],output_lang=context.output_lang)
-                    except CoderError as failure:
+                    except (CoderError, AgentProgressError) as failure:
                         # The turn refused to end without a delivery one time too many. That is an
                         # outcome of this run, not a crash: the user gets the reason and the SQL
                         # that was kept, exactly like a partial round.
-                        if getattr(failure,"code","")!="CODER_COMPLETION_RETRY_EXHAUSTED":
+                        if not isinstance(failure, AgentProgressError) and getattr(failure,"code","")!="CODER_COMPLETION_RETRY_EXHAUSTED":
                             raise
                         completion_exhausted=failure
                         result={"completed":False}
@@ -466,7 +462,7 @@ class CoderApplication:
                     if result.get("hook_pending"):
                         status="pending"
                     elif completion_exhausted is not None:
-                        status,error_code="partial","CODER_COMPLETION_RETRY_EXHAUSTED"
+                        status,error_code="partial",getattr(completion_exhausted,"code","CODER_COMPLETION_RETRY_EXHAUSTED")
                         error=str(completion_exhausted)
                         await agent.message(error)
                     elif auto_commit_failed:
@@ -518,20 +514,28 @@ class CoderApplication:
                 error.details = {**getattr(error,"details",{}), "run_id":run_id,"session_id":session["id"],
                                  "window_id":session["window_id"],"sql_version":context.sql_version}
                 raise
+            finally:
+                if turn:
+                    try:
+                        self.memory.enqueue_summary(turn["id"], recent_context=context.conversation,
+                                                    memory_context=context.schema.get("memory_context", {}))
+                        self.memory.start_worker(lambda: self.model or ModelClient(
+                            self.config, log=self.model_sink(run_id, turn["id"])))
+                    except Exception:
+                        logger.exception("Task retained for memory recovery", extra={"turn_id": turn["id"]})
 
     def recover_daily(self, run_id):
-        run=self.workspace.get("run",run_id)
-        for event in self.workspace.rows("event"):
-            if event["run_id"] != run_id:
-                continue
-            self.memory.record_event(event,lambda: self.model or ModelClient(
-                self.config,log=self.model_sink(run_id,run.get("turn_id"))))
+        self.memory.recover(run_id, lambda: self.model or ModelClient(self.config))
         return self.memory.run_daily(run_id)
 
     def complete_receipt(self, key, run, response):
         session=self.workspace.get("session",run["session_id"])
         response={"version":2,"session_id":run["session_id"],"operation_id":run["operation_id"],"run_id":run["id"],**response,
                   "window_id":session["window_id"]}
+        turn_id = self.workspace.get("run", run["id"]).get("turn_id")
+        job = self.workspace.find("memory_job", turn_id or "")
+        response["memory"] = {"status": (job or {}).get("status", "pending" if turn_id and response.get("status") != "pending" else "idle"),
+                              "enabled": self.memory.enabled}
         row=self.workspace.get("submission",key)
         row["response"]=response
         self.workspace.put("submission",key,row)
@@ -619,8 +623,8 @@ class CoderApplication:
                 self.workspace.put("session",session["id"],session)
             if run["status"]=="running":
                 self.finish_run(run_id,"interrupted")
-            self.memory.recover(run_id)
-            self.recover_daily(run_id)
+            self.memory.recover(run_id, lambda: self.model or ModelClient(
+                self.config, log=self.model_sink(run_id, run.get("turn_id"))))
             self.memory.reindex()
             if context:
                 for batch in self.workspace.rows("memory_batch"):
@@ -740,8 +744,6 @@ class CoderApplication:
                                     code="REGENERATE_NO_ORIGIN")
             deleted=self._purge_window(window,session,turns,
                                        {"question":question,"mode":mode} if action=="rerun" else None)
-            if not keep_memory:
-                deleted["memory"]=self.memory.purge_window(window_id)["purged"]
         if action=="blank":
             return {"reset":True,"started":False,"session_id":session_id,"window_id":window_id,
                     "deleted":deleted,"request":None}
@@ -765,10 +767,13 @@ class CoderApplication:
         with self.workspace.transaction() as db:
             for kind,key,data in db.execute("SELECT kind,id,data FROM records").fetchall():
                 if kind not in {"revision","event","run","operation","submission","turn",
-                                "daily_append","daily_file","memory_batch","outbox","work_record"}:
+                                "daily_append","daily_file","memory_batch","outbox","work_record","memory_job","task_summary"}:
                     continue
                 payload=json.loads(data)
                 if not isinstance(payload,dict):
+                    continue
+                if kind == "memory_job" and payload.get("turn", {}).get("window_id") == window_id:
+                    doomed.append((kind, key))
                     continue
                 if (payload.get("session_id")==session_id or payload.get("run_id") in run_ids
                         or kind=="daily_file" and payload.get("window_id")==window_id):

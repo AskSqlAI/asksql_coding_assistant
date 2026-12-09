@@ -124,6 +124,7 @@ def parser():
     p.add_argument("--date-to")
     p.add_argument("--supports",action="store_true")
     p=sub.add_parser("forget",parents=[common])
+    p.add_argument("--database")
     selector=p.add_mutually_exclusive_group(required=True)
     selector.add_argument("--id")
     selector.add_argument("--request")
@@ -287,7 +288,8 @@ def dispatch(args):
             revision=args.revision,as_of=args.as_of,known_at=args.known_at,date_from=args.date_from,date_to=args.date_to,
             include_supports=args.supports)
     if name=="memory" and args.memory_command=="forget":
-        return app.memory.forget(request_file(args.request)["id"] if args.request else args.id)
+        payload = request_file(args.request) if args.request else {"id": args.id}
+        return app.memory.forget(payload["id"], database=payload.get("database", args.database))
     raise ContractError("Unknown command")
 
 
@@ -361,8 +363,6 @@ def chat(app,args):
             reply={"submission_id":identity("submission"),"session_id":session,"checkpoint_id":checkpoint["hook_id"]}
             if checkpoint["hook_type"]=="coder_plan_review":
                 lang=checkpoint.get("output_lang") or args.language or "chinese"
-                print("\n1. "+i18n.t("coder_plan_review_approve",lang)+i18n.t("coder_clarify_recommended",lang))
-                print("2. "+i18n.t("coder_plan_review_revise",lang))
                 while True:
                     choice=input(i18n.t("coder_clarify_prompt_recommended",lang)).strip()
                     if choice in ("","1"):
@@ -436,3 +436,6 @@ def main(argv=None):
     except (KeyboardInterrupt,CoderCancelled):
         traceback.print_exc()
         return 130
+    finally:
+        from .memory import MemoryCoordinator
+        MemoryCoordinator.drain_workers()

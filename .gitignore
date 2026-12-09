@@ -24,5 +24,11 @@ content/
 .workbuddy/
 reports/
 
-
+skills/
+tests/
+web/scripts/
 runtime.spider2.yaml
+pyrightconfig.json
+runtime.shopus.ds.yaml
+runtime.spider2.deepseek.yaml
+test_instruction.md

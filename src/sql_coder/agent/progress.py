@@ -34,51 +34,23 @@ def progress_value(value):
 
 class ProgressGuard:
     def __init__(self, max_retries=0):
-        # The loop's own retry budget. While retries remain the guard stays out of the way,
-        # because the engine still owes the model its give-up observation and that soft
-        # landing is far more useful than killing the run one step early.
-        self.max_retries = max_retries
         self.previous = None
         self.repeated = 0
-        self.blocked = None
-        self.blocked_detail = {}
 
     def before_action(self, action, state, retry_count=0):
-        key = fingerprint([action, state])
-        if self.blocked != key:
-            return
-        tool = str((action or {}).get("tool") or "")
-        detail = self.blocked_detail.get(key) or {}
-        # A *failing* action that still has retry budget is left to the loop's own give-up
-        # escape hatch: that soft landing tells the model what happened, whereas stopping
-        # one step early just kills the run with a generic no-progress error. Repeats that
-        # never failed (e.g. re-reading the same schema) are still cut immediately.
-        if detail.get("failed") and retry_count <= self.max_retries:
-            return
-        raise AgentProgressError(
-            f"The same action produced no new result and the retry budget of "
-            f"{self.max_retries} is exhausted" + (f" (tool: {tool})" if tool else "")
-            + (f"; last error: {detail.get('error')}" if detail.get("error") else ""),
-            code="AGENT_NO_PROGRESS",
-            params={"tool": tool, "retry_limit": self.max_retries,
-                    "error_code": detail.get("error_code", ""), "error": detail.get("error", "")})
+        # Repeated observations are fed back to the model. RunBudget bounds the whole task.
+        return None
 
     def observe(self, action, observation, state):
         signature = fingerprint(progress_value([action, observation, state]))
         self.repeated = self.repeated + 1 if signature == self.previous else 0
         self.previous = signature
-        self.blocked = fingerprint([action, state]) if self.repeated else None
-        if self.blocked and isinstance(observation, dict):
-            self.blocked_detail[self.blocked] = {
-                "failed": observation.get("status") == "error" or bool(observation.get("error")),
-                "error_code": str(observation.get("code") or ""),
-                "error": str(observation.get("error") or "")[:300]}
         if self.repeated and isinstance(observation, dict):
             # Model-facing text stays language-neutral English, like every other
             # observation the planner prompts read.
             return {**observation, "progress_warning":
                     "This action produced no new result. Change the tool or its arguments, "
-                    "or finish explicitly; repeating it again stops the run."}
+                    "or report the specific remaining obstacle using the evidence."}
         return observation
 
 

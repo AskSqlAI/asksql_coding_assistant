@@ -45,11 +45,6 @@ PROVIDER_PRESETS = {
         "base_url": "https://api.minimaxi.com/v1",
         "models": ["MiniMax-M2.7", "MiniMax-M3"],
     },
-    "hunyuan": {
-        "label": "Hunyuan",
-        "base_url": "https://api.hunyuan.cloud.tencent.com/v1",
-        "models": ["hy4", "hy4-flash"],
-    },
     "xiaomi": {
         "label": "Xiaomi MiMo",
         "base_url": "https://api.xiaomimimo.com/v1",
@@ -65,7 +60,7 @@ PROVIDER_PRESETS = {
 # Aliases people type in YAML or env, mapped onto the canonical ids above.
 ALIASES = {
     "moonshot": "kimi", "ark": "doubao", "dashscope": "qwen", "zhipu": "glm",
-    "tencent": "hunyuan", "mimo": "xiaomi",
+    "mimo": "xiaomi",
     "openai_compatible": "generic", "custom": "generic", "compatible": "generic",
     "ollama": "generic", "vllm": "generic", "oneapi": "generic", "one-api": "generic",
 }
@@ -100,7 +95,7 @@ def infer_provider(base_url, model=""):
         if preset_url and url.startswith(preset_url):
             return name
     identity = f"{url} {str(model or '').lower()}"
-    for name in ("deepseek", "openai", "qwen", "kimi", "glm", "doubao", "minimax", "hunyuan", "xiaomi"):
+    for name in ("deepseek", "openai", "qwen", "kimi", "glm", "doubao", "minimax", "xiaomi"):
         if name in identity:
             return name
     return "generic"

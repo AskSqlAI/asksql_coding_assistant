@@ -42,6 +42,9 @@ export const applyEvent = (state, event, workspace) => {
   if (event.type === 'run.started') {
     state.streaming = true
     state.terminal = false
+    // A new turn starts before any archiving does: the previous turn's "saved" must not ride
+    // along with it, and the job is only dispatched once this run ends.
+    if (workspace?.memory) workspace.memory = { ...workspace.memory, status: 'idle' }
     state.terminalType = ''
     state.draft = null
     state.changeCommitted = false
@@ -85,6 +88,9 @@ export const applyEvent = (state, event, workspace) => {
   } else if (event.type === 'reasoning.end') {
     const step = stepList().find((item) => item.message_id === event.message_id)
     if (step) { step.opened = false; step.chars = event.chars || (step.text || '').length }
+  } else if (event.type === 'memory.status') {
+    // Archiving is dispatched after the receipt, so this is the moment memory work really starts.
+    if (workspace.memory) workspace.memory = { ...workspace.memory, status: event.status || 'idle' }
   } else if (event.type === 'tool.status') {
     stepList().push({ kind: 'tool', text: event.text || '', tool_name: event.tool_name || '' })
   } else if (event.type === 'hook.required') {
@@ -99,12 +105,19 @@ export const applyEvent = (state, event, workspace) => {
       workspace.sql_version = version
       state.changeCommitted = true
     }
+  } else if (event.type === 'run.reset') {
+    // The run was replaced by a different one: this stream is no longer its live source. Keeping
+    // it open would make every later re-render re-apply a stale run_id.
+    state.streaming = false
+    state.terminal = false
+    state.runId = ''
   } else if (['run.waiting', 'run.completed', 'run.partial', 'run.cancelled', 'run.failed'].includes(event.type)) {
     state.streaming = false
     state.terminal = true
     state.terminalType = event.type
     state.progress = ''
     state.draft = null
+    if (event.memory) workspace.memory = event.memory
     state.error = event.error || ''
     // The view renders `coder_err_<code>`; without this the code never reaches it and every
     // status falls back to the raw text (which a partial round no longer carries).
