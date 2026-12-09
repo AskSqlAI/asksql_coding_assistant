@@ -7,6 +7,9 @@ import asyncio
 from .step import Step
 from ..core.sql_coder_contracts import CoderError
 from .progress import AgentProgressError
+from ..errors import ContractError, ModelError, DatabaseError
+import sqlite3
+from filelock import Timeout as LockTimeout
 
 
 class SmartAgent:
@@ -22,8 +25,18 @@ class SmartAgent:
     async def run(self, *, user_question, on_event=None, resume_from_hook=None, **context):
         history = self.history
         for index in range(self.max_steps):
-            step = await self.planner.plan_next_step(user_question, None, history, {},
-                                                     output_lang=context.get("output_lang"))
+            try:
+                step = await self.planner.plan_next_step(user_question, None, history, {},
+                                                         output_lang=context.get("output_lang"))
+            except (CoderError, ModelError) as error:
+                if getattr(error, "code", "") == "CODER_COMPLETION_RETRY_EXHAUSTED":
+                    raise
+                history.append(Step(thought="", action=None, observation={
+                    "status": "error", "code": getattr(error, "code", "MODEL_REQUEST_FAILED"),
+                    "error": str(error), "next_action": "Correct the decision using the existing evidence."}))
+                if self.save_history:
+                    self.save_history(history)
+                continue
             if step.action is None:
                 # A no-action step is a claim that the turn is over, so the policy judges it
                 # before the run can end. A rejection is another observation for the next
@@ -50,15 +63,17 @@ class SmartAgent:
                         raise CoderError(f"Unknown tool: {tool_name}", code="UNKNOWN_TOOL")
                     tool = self.tools[tool_name]
                     observation = await tool.execute(**args)
-                except CoderError as error:
-                    if error.code == "CODER_COMPLETION_RETRY_EXHAUSTED":
+                except (CoderError, ContractError, ModelError, DatabaseError, sqlite3.OperationalError, LockTimeout) as error:
+                    if getattr(error, "code", "") == "CODER_COMPLETION_RETRY_EXHAUSTED":
                         # The completion budget running out is this run's outcome, not another
                         # observation: converting it would reset the streak and the loop would
                         # later die with a generic step-limit failure instead of the real reason.
                         raise
-                    # Original Coder domain decisions remain visible to its planner.
-                    # Transport, storage and programming exceptions are not converted.
-                    observation = {"status": "error", "code": error.code, "error": str(error), "params": error.params}
+                    observation = {"status": "error", "code": getattr(error, "code", type(error).__name__),
+                                   "error": str(error), "params": getattr(error, "params", getattr(error, "details", {})),
+                                   "effect": "unknown",
+                                   "next_action": "Inspect the error and existing receipts before retrying a write. "
+                                                  "Correct arguments, obtain evidence, or use another available tool."}
             if guard:
                 observation = guard.observe(step.action, observation, self.policy.progress_state())
             step.observation = observation

@@ -114,7 +114,7 @@ class Workspace:
     @contextmanager
     def transaction(self):
         with self._mutex:
-            db = sqlite3.connect(self.path, timeout=0)
+            db = sqlite3.connect(self.path, timeout=5)
             try:
                 with db:
                     yield db
@@ -190,13 +190,16 @@ class Workspace:
             if write_ids is not None and item["id"] not in write_ids:
                 continue
             path = self.internal_path(item["path"])
-            path.parent.mkdir(parents=True,exist_ok=True)
-            temporary = path.with_name(path.name+"."+uuid.uuid4().hex+".tmp")
-            with temporary.open("w",encoding="utf-8",newline="") as output:
-                output.write(item["content"])
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary,path)
+            if item["content"] is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True,exist_ok=True)
+                temporary = path.with_name(path.name+"."+uuid.uuid4().hex+".tmp")
+                with temporary.open("w",encoding="utf-8",newline="") as output:
+                    output.write(item["content"])
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.replace(temporary,path)
             with self.transaction() as db:
                 item["done"]=True
                 self.put("outbox",item["id"],item,db)

@@ -10,6 +10,7 @@
         :steps="stepsOf(block)" :live="isLive(block)" :waiting="waitingOf(block)"
         :draft="isLive(block) ? draftText : ''" />
 
+      <p v-if="memoryStatus" class="memory-status" :class="memory?.status">{{ $t(memoryStatus) }}</p>
       <div v-if="error" class="chat-error">{{ error }}</div>
     </div>
 
@@ -89,6 +90,7 @@ import CoderRun from './CoderRun.vue'
 const { t } = useI18n()
 const props = defineProps({
   messages: { type: Array, default: () => [] }, pending: { type: Object, default: null },
+  memory: { type: Object, default: null },
   busy: Boolean, progress: { type: String, default: '' }, error: { type: String, default: '' },
   mode: { type: String, default: 'ordinary' }, codingProfile: { type: String, default: 'general' },
   targetLabel: { type: String, default: '' }, stoppable: { type: Boolean, default: true },
@@ -98,6 +100,12 @@ const props = defineProps({
 })
 const emit = defineEmits(['send', 'clarify', 'cancel', 'update:mode', 'update:codingProfile'])
 
+// The memory line belongs to the moment archiving starts, not to the conversation: while a run
+// streams it would just repeat "saved" from the round before, so it waits for the turn to end.
+const memoryStatus = computed(() => {
+  if (!props.memory?.enabled || props.memory.status === 'idle') return ''
+  return `coder_memory_${props.memory.status}`
+})
 const clarifying = computed(() => props.pending?.hook_type === 'coder_clarification')
 const planReview = computed(() => props.pending?.hook_type === 'coder_plan_review')
 const inputRef = ref(null)
@@ -315,4 +323,7 @@ defineExpose({ fill, resetIntent })
   .chat-content { padding: 4px 14px 16px; }
   .composer-slot, .wait-bar { margin-left: 14px; margin-right: 14px; }
 }
+.memory-status { display: flex; align-items: center; gap: 6px; color: #6b7280; font-size: 12px; padding: 0 12px; }
+.memory-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.memory-status.done::before { background: #16a34a; }
 </style>

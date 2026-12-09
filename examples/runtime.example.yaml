@@ -86,16 +86,16 @@ database:
 #      right: https://api.deepseek.com        wrong: https://api.deepseek.com/chat/completions
 #      right: https://api.openai.com/v1       wrong: https://api.openai.com (no /v1; nothing adds it)
 # 2.x Switching model vendors
-#    How: delete (or comment out) the `llm:` block below, then uncomment one block from 2.1-2.10.
+#    How: delete (or comment out) the `llm:` block below, then uncomment one block from 2.1-2.9.
 #    Likewise never leave two top-level `llm:` keys — the last one silently wins.
 #
-#    provider values: openai / deepseek / kimi / doubao / qwen / glm / minimax / hunyuan /
-#                     xiaomi / generic
+#    provider values: openai / deepseek / kimi / doubao / qwen / glm / minimax / xiaomi / generic
 #    aliases: moonshot (=kimi), ark (=doubao), dashscope (=qwen), zhipu (=glm),
-#             tencent (=hunyuan), mimo (=xiaomi), openai_compatible (=generic)
+#             mimo (=xiaomi), openai_compatible (=generic)
 #
 #    The program never turns a vendor's deep reasoning on by itself: provider only decides how
-#    DeepSeek is told to disable thinking, and which request role OpenAI reasoning models use.
+#    DeepSeek, MiniMax and Doubao are told to disable thinking, and which request role OpenAI
+#    reasoning models use.
 #    Every other vendor follows its own default, so models that reason by default start slower.
 #    Model names follow the 2026-11 official lists — check your console as vendors iterate;
 #    the shape of base_url is stable.
@@ -171,19 +171,7 @@ database:
 #   api_key: sk-replace-with-your-key
 #   timeout_seconds: 180
 
-# ── 2.8 Hunyuan HY (Tencent) ──────────────────────────────────
-# Console: Tencent Cloud TokenHub -> API key.
-# Two hosts, pick one: the Hunyuan compatible endpoint, or the TokenHub gateway (one key
-# reaches other models too). Hunyuan allows five concurrent requests by default, so queuing
-# looks like slowness rather than an error.
-# llm:
-#   provider: hunyuan
-#   base_url: https://api.hunyuan.cloud.tencent.com/v1
-#   model: hy4
-#   api_key: sk-replace-with-your-key
-#   timeout_seconds: 300
-
-# ── 2.9 Xiaomi MiMo ───────────────────────────────────────────
+# ── 2.8 Xiaomi MiMo ───────────────────────────────────────────
 # Console: platform.xiaomimimo.com -> API keys.
 # Pay-as-you-go: api.xiaomimimo.com/v1 with an sk- key. Token Plan:
 # token-plan-cn.xiaomimimo.com/v1 with a tp-/ttp- key. The two key types are not
@@ -195,7 +183,7 @@ database:
 #   api_key: sk-replace-with-your-key
 #   timeout_seconds: 180
 
-# ── 2.10 Self-hosted gateways / local models (vLLM, Ollama, one-api, new-api) ──
+# ── 2.9 Self-hosted gateways / local models (vLLM, Ollama, one-api, new-api) ──
 # Set provider: generic explicitly, so a `deepseek` in the URL is not mistaken for DeepSeek.
 # Add json_mode: false when the gateway rejects response_format: json_object.
 # llm:
@@ -210,7 +198,7 @@ database:
 llm:
   provider: deepseek            # recommended: vendor id, decides how vendor-private parameters
                                 #   are sent. One of deepseek / openai / kimi / doubao / qwen / glm /
-                                #   minimax / hunyuan / xiaomi / generic (aliases in section 2)
+                                #   minimax / xiaomi / generic (aliases in section 2)
   base_url: https://api.deepseek.com   # [REQUIRED] prefix only, never append /chat/completions
   model: deepseek-v4-flash      # [REQUIRED] model name, exactly as your account exposes it (case-sensitive)
   api_key: sk-replace-with-your-key   # [REQUIRED] the API key, written directly.
@@ -231,7 +219,7 @@ runtime:
 # 4. memory: business memory (off unless you turn it on here or in the settings page)
 # ════════════════════════════════════════════════════════════════
 memory:
-  enabled: false                # when off, no definitions are stored or injected
+  enabled: false                # on: definitions are stored and injected; off: neither happens
   project_id: sales             # memory partition; single database: align with source_id;
                                 #   several databases: one project name, separated by source_id
   actor_id: local-user          # actor identity recorded with each memory entry

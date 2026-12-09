@@ -34,7 +34,8 @@
       </div>
     </div>
 
-    <article v-for="message in visibleMessages" :key="message.message_id" class="result markdown-body" v-html="message.html" />
+    <article v-for="message in visibleMessages" :key="message.message_id" class="result markdown-body" v-html="message.html">
+    </article>
     <article v-if="live && draft" class="result markdown-body draft" v-html="draftHtml" />
   </div>
 </template>
@@ -45,6 +46,7 @@ import { useI18n } from 'vue-i18n'
 import { renderMarkdown, renderMessage } from '@/utils/markdown.js'
 
 const { t, te } = useI18n()
+
 const props = defineProps({
   user: { type: Object, default: null },
   messages: { type: Array, default: () => [] },

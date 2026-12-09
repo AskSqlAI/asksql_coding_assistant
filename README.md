@@ -8,7 +8,7 @@ Text-to-SQL agent that turns questions into reviewable, executable and auditable
 
 <sub>Topics: text-to-sql · nl2sql · text2sql · natural-language-to-sql · sql · sql-generator · sql-agent · sql-debugger · sql-debugger-harness · ai-agent · llm · semantic-layer · mysql · data-analysis · cli · python · openai · deepseek · self-hosted · vue</sub>
 
-**[Install with an agent](#install-with-an-agent)** · **[Quick start](#quick-start)** · **[Web interface](#web-interface)** · **[Web interface guide](web/docs/web-interface-guide.md)** · **[Model endpoints](#model-endpoints-url-protocol-and-templates)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[FAQ](#faq)**
+**[Install with an agent](#install-with-an-agent)** · **[Quick start](#quick-start)** · **[Web interface](#web-interface)** · **[Web interface guide](web/docs/web-interface-guide.md)** · **[Model endpoints](examples/runtime.example.yaml)** · **[Memory](#memory)** · **[Commands](#commands)** · **[Event model](#event-model)** · **[FAQ](#faq)**
 
 Chinese version: [README.ch.md](README.ch.md)
 
@@ -96,7 +96,7 @@ Every target is checked as read-only before it executes and is bounded by row, r
 
 **Do not use it when:** no SQL database is available, or only a single ad-hoc query is required.
 
-**Supported:** MySQL through the corresponding SQLAlchemy dialect and driver; any Chat Completions-compatible model endpoint. Ready-made templates are given for OpenAI, DeepSeek, Kimi, Doubao, MiniMax, Qwen, GLM, Hunyuan and Xiaomi MiMo; self-hosted gateways work too.
+**Supported:** MySQL through the corresponding SQLAlchemy dialect and driver; any Chat Completions-compatible model endpoint. Ready-made templates are given for OpenAI, DeepSeek, Kimi, Doubao, MiniMax, Qwen, GLM and Xiaomi MiMo; self-hosted gateways work too.
 
 ## Quick start
 
@@ -178,7 +178,7 @@ mysql -h 127.0.0.1 -P 3306 -u coder_reader -p sales -e "show tables;"
 
 ### Step 3: obtain a model API key
 
-DeepSeek is used here as the example; other vendors are in [Model endpoints](#model-endpoints-url-protocol-and-templates).
+DeepSeek is used here as the example; other vendors are in sections 2.1–2.9 of `examples/runtime.example.yaml`.
 
 1. Sign up at platform.deepseek.com.
 2. Create a key under "API keys" and copy the `sk-...` string — it is shown once.
@@ -197,8 +197,8 @@ cp examples/runtime.example.yaml coder.yaml
 ```
 
 - **Where:** the repository root, next to the README, is fine. The file name is free-form — point at it with `--config`; these docs use `coder.yaml` so the commands can be copied verbatim.
-- **One template only:** `examples/runtime.example.yaml` holds the whole configuration (comments in English) — MySQL + DeepSeek by default, with a several-database layout in section 1.1 and nine model vendors plus self-hosted gateways in sections 2.1-2.10, all inside the same file. Those alternative blocks are commented out: delete the corresponding main block, then uncomment.
-- **Eight values to change:** marked `[REQUIRED]` in the template (database id `source_id`, host, port, database name, account, password, and the model `model`/`api_key`). `provider` names the vendor and the address follows from it; `base_url` is only needed for a custom gateway.
+- **One template only:** `examples/runtime.example.yaml` holds the whole configuration (comments in English) — MySQL + DeepSeek by default, with a several-database layout in section 1.1 and eight model vendors plus self-hosted gateways in sections 2.1–2.9, all inside the same file. Those alternative blocks are commented out: delete the corresponding main block, then uncomment.
+- **Nine values to change:** marked `[REQUIRED]` in the template — the database id `source_id`, host, port, database name, account, password, and the model `model`, `api_key` and `base_url`. The template's `base_url` is required because it ships with an explicit `provider: deepseek`; once you pick a provider whose address is known, that line can be deleted, because the address follows from `provider`. Only a `generic` gateway must fill it in.
 - **Credentials are plaintext:** the password and API key sit directly in `coder.yaml`, which `.gitignore` excludes. To share one file, switch `password:`/`api_key:` to `password_env:`/`api_key_env:` and export the variables.
 - **Path rule (the usual trap):** relative paths inside the file (`runtime.workspace`) resolve against **the configuration file's directory**; command-line arguments (`--output`, `--semantic`, `--input`) resolve against **your current directory**. The template writes `./content`, which lands on `<repo>/content` once copied to the root.
 - **A `--request` JSON follows a third rule:** its `semantic_file` and `sql_file` resolve against `runtime.workspace`, not the current directory.
@@ -230,18 +230,19 @@ Open `coder.yaml`; every line carries a comment. The essentials:
 
 | Field | Meaning | How to fill |
 | --- | --- | --- |
-| `provider` | Vendor identifier (optional) | Chooses how vendor-private parameters are sent: `deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `hunyuan` / `xiaomi` / `generic`. Omit it and the vendor is inferred from the URL and model name |
+| `provider` | Vendor identifier (optional) | Chooses how vendor-private parameters are sent: `deepseek` / `openai` / `kimi` / `doubao` / `qwen` / `glm` / `minimax` / `xiaomi` / `generic`. Omit it and the vendor is inferred from the URL and model name |
 | `base_url` | Model service address | **Optional.** A known `provider` supplies it; fill it only for `generic` (your own gateway, vLLM, Ollama, one-api). **Never append `/chat/completions`** — the program adds it |
 | `model` | Model name | Must match a model available to your account exactly, case included |
 | `api_key` | API key | Write the `sk-...` key itself. `api_key_env: VAR_NAME` also works (pick one) |
-| `timeout_seconds` | Per-call time limit | Default 120; 180–300 for models that reason by default (MiniMax, GLM, Hunyuan) |
-| `json_mode` | Ask for structured output | Default `true`; set `false` if the endpoint rejects `response_format: json_object` |
+| `timeout_seconds` | Per-call time limit | Default 120; 180–300 for models that reason by default (MiniMax, GLM) |
+| `protocol` | Structured-call protocol (optional) | Defaults by provider: `responses` for `deepseek`/`openai` (strict `text.format` + `json_schema`), `chat` elsewhere. Set `responses` or `chat` explicitly to override |
+| `json_mode` | Ask for structured output | Used by the `chat` protocol only; default `true`, set `false` if the endpoint rejects `response_format: json_object` |
 
-`provider` also accepts familiar aliases: `moonshot` (=kimi), `ark` (=doubao), `dashscope` (=qwen), `zhipu` (=glm), `tencent` (=hunyuan), `mimo` (=xiaomi), `openai_compatible` (=generic).
+`provider` also accepts familiar aliases: `moonshot` (=kimi), `ark` (=doubao), `dashscope` (=qwen), `zhipu` (=glm), `mimo` (=xiaomi), `openai_compatible` (=generic).
 
-The program **never turns a vendor's deep reasoning on by itself**. `provider` affects two things only: DeepSeek is explicitly told to disable thinking, and OpenAI reasoning models switch to the `developer` role. Everything else follows the vendor default, which is why the same model is sometimes slow — it is reasoning. There is no configuration switch to enable it.
+The program **never turns a vendor's deep reasoning on by itself**. `provider` affects two things only: DeepSeek, MiniMax and Doubao are explicitly told to disable thinking, and OpenAI reasoning models switch to the `developer` role. Everything else follows the vendor default, which is why the same model is sometimes slow — it is reasoning. There is no configuration switch to enable it.
 
-`base_url` is where most first attempts fail. The rule and the vendor table are in [Model endpoints](#model-endpoints-url-protocol-and-templates); copy-paste blocks live in sections 2.1-2.10 of `examples/runtime.example.yaml`.
+`base_url` is where most first attempts fail. The prefix rule and one copy-paste block per vendor live in sections 2.1–2.9 of `examples/runtime.example.yaml`; a wrong prefix shows up as HTTP 404 or `model not found`.
 
 **Model settings can also come from the environment.** The file still supplies the database and the
 workspace; these four variables override the `llm` section, so a shared file never has to carry a
@@ -249,7 +250,7 @@ key:
 
 ```bash
 export CODER_LLM_PROVIDER=deepseek      # vendor; its address is applied automatically
-export CODER_LLM_MODEL=deepseek-chat
+export CODER_LLM_MODEL=deepseek-v4-flash
 export CODER_LLM_API_KEY=sk-...
 # export CODER_LLM_BASE_URL=...         # only for a custom gateway
 ```
@@ -269,10 +270,20 @@ paste the key. The address field only appears for the custom provider.
 | `runtime.language` | Output language | `chinese` / `english` |
 | `runtime.mode` | Working mode | `ordinary` writes SQL directly; `plan` drafts a query plan for your approval first |
 | `runtime.coding_profile` | Coding emphasis | `general`, or `sp` for stored procedures and complex scripts |
-| `memory.enabled` | Memory switch | `false` by default: nothing is stored or injected. Set `true`, or turn on **Memory** in the settings page, when definitions should accumulate |
+| `memory.enabled` | Memory switch | `false` by default: nothing is stored or injected. Set `true`, or turn on **Memory** in the settings page, when definitions should accumulate. On means it saves; off means it neither reads nor writes |
 | `memory.project_id` | Memory partition | Single database: align it with `source_id`. Several databases: use one project name (e.g. `demo`) and let `source_id` separate them |
 | `memory.actor_id` | Actor identity | Your choice, e.g. `local-user` |
 | `memory.timezone` | Memory time zone | e.g. `Asia/Shanghai` |
+
+**`data_access` / `scan` sections**
+
+| Field | Meaning | How to fill |
+| --- | --- | --- |
+| `data_access.max_rows` | Row cap per executed query | Default 100. This is the limit step 8 reports as `returned`; raise it only when a review genuinely needs more rows |
+| `data_access.max_result_bytes` | Result-size cap per query | Default 1 MB (`1048576`) |
+| `data_access.sampling_enabled` | Let the model read real sample rows | Default `false`; keep it off on production data |
+| `scan.reader.sample_size` | Rows sampled per table to infer enums and value distributions | Default 2000; `0` disables sampling |
+| `scan.generator.language` | Language of the descriptions written into the semantic file | `english` or `chinese` |
 
 ### Step 6: verify the database (database only, no model call)
 
@@ -375,7 +386,7 @@ coder debug --config coder.yaml --session <session_id> --main
 
 1. **Model service** — pick a provider, enter the model name and API key, use **Test connection**, then save.
 2. **Database connections** — add the read-only account and choose **Save & generate semantic file**; the file is written to `content/semantic/`.
-3. **Memory** — the switch at the bottom of the settings page, off by default; enable it when business definitions should accumulate.
+3. **Memory** — turn it on or off in settings. While off nothing is read or written; while on, definitions and preferences accumulate automatically.
 4. **New workspace** — select the database from the previous step as the subject and start asking.
 
 Settings go to the file named when the bridge starts (by default `runtime.private.yaml` in the repository root, created on first start and already in `.gitignore`). The CLI and the interface then read and write that one file. Startup is described under [Web interface](#web-interface).
@@ -392,7 +403,7 @@ Read the error class first: `ContractError` is a configuration mistake, `ModelEr
 | `Missing llm configuration fields` | `base_url` or `model` absent | Add the two required fields |
 | `Unsupported llm.provider` | `provider` not recognised | Use a value from the `supported` list in the message, or delete the line |
 | `runtime config version must be 1` | `version` at the top is not 1 | Set `version: 1` |
-| HTTP 404 or `model not found` | `/chat/completions` included in `base_url`, a wrong path prefix (missing `compatible-mode`, `api/v1` instead of `api/paas/v4`), or a `model` name absent from the account / misspelled | Compare both address and model name against the table in [Model endpoints](#model-endpoints-url-protocol-and-templates) |
+| HTTP 404 or `model not found` | `/chat/completions` included in `base_url`, a wrong path prefix (missing `compatible-mode`, `api/v1` instead of `api/paas/v4`), or a `model` name absent from the account / misspelled | Compare the address and model name against the vendor block in sections 2.1–2.9 of `examples/runtime.example.yaml` |
 | HTTP 401 / `Authentication failed` | Wrong or truncated key, stray spaces, or a key paired with another vendor's address | Re-copy the key; MiMo pay-as-you-go keys (`sk-`) and Token Plan keys (`tp-`) must match their own address |
 | `Configured LLM request failed: Connection error` | Network blocked, proxy, unreachable host | Test the same address with curl; configure a proxy if required |
 | `Configured LLM request deadline exceeded` | The model is slower than `timeout_seconds` | Raise `timeout_seconds` (300 for models that reason by default) |
@@ -454,69 +465,7 @@ Open `http://127.0.0.1:8777`. The bridge serves the static files under `web/dist
 
 The interface provides SQL editing and formatting, conversational generation and modification, clarification cards, plan review, version history and restoration, read-only result tables, diff review, and session listing and creation (the "subject" corresponds to a configured database).
 
-## Model endpoints: URL, protocol and templates
 
-The `llm` section only asks two things: which vendor's address to call, and how deep that address goes.
-
-This project implements OpenAI Chat Completions only (`POST /chat/completions`), so the `llm` section has no protocol field: the address comes from `base_url`, and vendor differences are expressed by `provider` below.
-
-### `provider` names the vendor and decides how the "thinking" switch is sent
-
-`provider` is optional. It does not change the address; it only decides how vendor-specific reasoning controls are passed: DeepSeek reads `extra_body.thinking`, OpenAI reads `reasoning_effort`, and the remaining vendors take a plain Chat Completions call.
-
-When omitted, the vendor is inferred from the address and model name (anything containing `deepseek` is DeepSeek, `gpt-5`/`o1`/`o3`/`o4` is OpenAI, everything else is generic). **With a third-party gateway, set `provider: generic` explicitly** — gateway URLs often contain `deepseek`, and inference would send a thinking field to an endpoint that does not accept it.
-
-### `base_url` stops at the version prefix
-
-The program calls through the OpenAI SDK, which appends `/chat/completions` to `base_url`. Fill in the **version prefix**, not the full endpoint path.
-
-| | Value | Result |
-| --- | --- | --- |
-| ✗ | `https://api.deepseek.com/chat/completions` | The request becomes `.../chat/completions/chat/completions`; 404 |
-| ✗ | `https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions` | Same, 404 |
-| ✗ | `https://open.bigmodel.cn/api/v1` | That is the Responses endpoint, not Chat Completions; 404 |
-| ✓ | `https://api.deepseek.com` | Requests `https://api.deepseek.com/chat/completions` |
-| ✓ | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Requests `.../compatible-mode/v1/chat/completions` |
-
-Handled by the program, so you must not write them:
-
-- **`/chat/completions`** — appended automatically; this project only uses that one path.
-- **A trailing `/`** — stripped (`https://api.deepseek.com/v1/` works, but leave it off).
-- **`/responses`, `/messages`, `/anthropic`, `/embeddings`** — other protocols; this project never uses those entries.
-- **Query strings such as `?api-version=...`** — unsupported; supply a clean address.
-
-What you must get right: the host and path prefix exactly as the vendor documents them (Bailian's `compatible-mode`, Zhipu's `api/paas/v4`, Ark's `api/v3` cannot be shortened or altered).
-
-### Nine vendors: addresses and model names
-
-The table reflects the official model lists as of 2026-11. Model names change with each release — **trust your console**; the shape of `base_url` is stable.
-
-| Vendor | `provider` | `base_url` (stop here) | Example `model` |
-| --- | --- | --- | --- |
-| OpenAI | `openai` | `https://api.openai.com/v1` | `gpt-5.2`, `gpt-5.2-chat-latest` |
-| DeepSeek | `deepseek` | `https://api.deepseek.com` | `deepseek-v4-flash`, `deepseek-v4-pro` |
-| Kimi (Moonshot) | `kimi` | `https://api.moonshot.cn/v1` | `kimi-k2.6`, `kimi-k2.5` |
-| Doubao (Volcengine Ark) | `doubao` | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-2-1-pro-260915` or `ep-xxxxxxxx` |
-| MiniMax | `minimax` | `https://api.minimaxi.com/v1` | `MiniMax-M2.7`, `MiniMax-M3` |
-| Qwen (Alibaba Bailian) | `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen3.8-max`, `qwen3.8-flash` |
-| GLM (Zhipu) | `glm` | `https://open.bigmodel.cn/api/paas/v4` | `glm-5`, `glm-5.3` |
-| Hunyuan HY (Tencent) | `hunyuan` | `https://api.hunyuan.cloud.tencent.com/v1` or `https://tokenhub.tencentmaas.com/v1` | `hy4`, `hy4-flash`, `hy3` |
-| Xiaomi MiMo | `xiaomi` | `https://api.xiaomimimo.com/v1` (`https://token-plan-cn.xiaomimimo.com/v1` for Token Plan) | `mimo-v2.6-pro`, `mimo-v2.6-flash` |
-
-To switch vendors, replace the whole `llm` section. Sections 2.1-2.10 of `examples/runtime.example.yaml` hold ten copy-paste blocks in the same order (OpenAI, DeepSeek, Kimi, Doubao, MiniMax, Qwen, GLM, Hunyuan, Xiaomi, self-hosted) — delete the active `llm:` in the main body before uncommenting one, otherwise the duplicate key is silently overridden.
-
-The traps are almost entirely about paths and key pairing:
-
-- **OpenAI:** `/v1` is required (nothing adds it for you); `gpt-5.2` is a reasoning model and uses the `developer` role, while `gpt-5.2-chat-latest` is called with `system`.
-- **DeepSeek:** `/v1` is optional; `deepseek-chat` / `deepseek-reasoner` were retired in July 2026 — use `deepseek-v4-flash` / `deepseek-v4-pro`; `provider: deepseek` explicitly disables thinking.
-- **Kimi:** use `/v1` only — not `/anthropic` (Anthropic protocol) or `/v1/responses`.
-- **Doubao:** the path is `api/v3`, not `v1`; with an inference endpoint put the `ep-` identifier in `model`; swap `cn-beijing` for your region.
-- **MiniMax:** the host ends in `minimaxi.com` (not `api.minimax.chat`); M2/M3 reason by default, so allow `timeout_seconds: 300`.
-- **Qwen:** `compatible-mode` is mandatory; `https://dashscope.aliyuncs.com/api/v1` is the native protocol, not the OpenAI-compatible entry.
-- **GLM:** Chat Completions lives under `api/paas/v4`; `api/v1` is Responses and `api/anthropic` is Anthropic.
-- **Hunyuan:** pick one of the two hosts (compatible endpoint or TokenHub); the default five concurrent requests show up as slowness, not errors.
-- **Xiaomi:** pay-as-you-go `sk-` keys pair with `https://api.xiaomimimo.com/v1`; Token Plan `tp-`/`ttp-` keys pair with `https://token-plan-cn.xiaomimimo.com/v1`. Never mix them.
-- **Self-hosted gateways:** set `provider: generic` so a `deepseek` in the URL is not mistaken for DeepSeek; add `json_mode: false` when the gateway rejects `response_format: json_object`.
 
 ### Multiple databases
 
@@ -568,6 +517,93 @@ A complete annotated form is in section 1.3 of `examples/runtime.example.yaml` (
 
 
 
+## Memory
+
+Memory means the next question does not start from zero: a definition settled last time, or the way you like answers shaped, travels with the request and reaches the model alongside the schema. Everything is per database. Definitions and preferences live in `content/<workspace>/memory/<source_id>/` as two plain-text files — `preferences.md` and `memory.md` — that you can read and edit directly; task summaries land in day files under the same database directory, one per window and date.
+
+### Three kinds of content, three different jobs
+
+| Content | Where it lives | Carries across sessions | Example |
+| --- | --- | --- | --- |
+| **Task summary** (daily) | `content/<workspace>/memory/<source_id>/<window>/<date>.md` | Searchable history, not injected | "12-08 asked for total GMV; delivered on the `total_price − tax` basis" |
+| **Definition** (definition / constraint) | `memory.md` | Yes; newer supersedes older | "GMV from 2026-02-08 is `total_price − tax`, tax inclusive" |
+| **Preference** | `preferences.md` | Yes | "Lead with the answer, then the SQL" / "Keep column names in English" |
+
+The boundary between them is deliberate, and it decides what gets saved:
+
+- **Definitions hold only business facts that the schema cannot tell you** — how a metric is computed, what counts as a valid order, which time basis governs. Column types, enum meanings, query results and the generated SQL itself never become definitions: they are one read away from the semantic file or the database, and a copy only goes stale.
+- **Preferences hold lasting collaboration habits** — answer language, presentation order, terminology. A filter, date window, grouping, unit or one-off calculation belongs to that question. The system will not ask whether a normal query adjustment should be permanent.
+- **Task summaries carry the process.** Clarifications, follow-up questions and plan reviews are all part of one task and are summarized once at its end, not fragmented per turn.
+
+Two distinctions worth stating outright:
+
+- **Database facts are not business definitions.** Being able to compute stock, or to read the generated SQL, does not mean the user ever defined a replenishment policy. The former is a query result; only the latter is a definition.
+- **Authoritative material is not duplicated.** Anything already spelled out in the semantic file or an existing definition is not stored twice. A tool being temporarily unavailable does not turn its information into durable memory.
+
+### How content gets in
+
+**Automatically.** With memory on, every task — successful, failed or canceled — schedules one background summary that produces the daily entry, definitions and preferences together. The summary only accepts the user's own words: a clarification option the user selected counts as confirmation, but assistant conclusions, tool output and the task merely succeeding do not. Changing a definition must cite the exact message ID that introduced it.
+
+If the model or the file service fails at the end of a task, nothing is lost: the task stays queued and the next run or `coder recover` picks it up. After printing the business result the CLI allows up to 60 seconds for that background work, so it never sits in your way.
+
+**By hand.** Both files are editable. The settings page offers a validated editor (see section 2.4 of the [Web interface guide](web/docs/web-interface-guide.md)); a text editor on the file works just as well.
+
+`preferences.md` is one line per item:
+
+```markdown
+# shopus User preferences
+
+- Lead with the conclusion, then the SQL
+- Describe time fields in plain words, not as T-1 shorthand
+```
+
+Only lines starting with `- ` count. Blank lines and lines starting with `#` are ignored, an item over 300 characters is rejected, and a duplicate is refused.
+
+`memory.md` is organised in sections:
+
+```markdown
+# shopus Long-term definitions
+
+## Definition｜GMV
+- Definition: total_price minus tax on valid orders, in effect from 2026-02-08
+- Valid: 2026-02-08 ~ Unspecified (basis: business confirmation)
+- Revision: v3, recorded at 2026-12-08, source: Manual edit
+
+## Constraint｜Order status
+- Definition: status = 0 means a valid order; 1 canceled, 2 refunded
+```
+
+A heading must read `## Definition｜name` or `## Constraint｜name` — capitalised exactly, `definition` is rejected — names must be unique, `- Definition:` is required, and `- Valid:` / `- Revision:` may be omitted (they then read as unspecified and v1). A file in a Chinese session uses `## 口径｜name` / `## 约束｜name` and `- 定义：` instead.
+
+**A manual edit changes the definition text only.** Saving matches by name: renaming a section is the same as deleting the old definition and creating a new one, and removing a section retires that definition. Validity dates and revision history are maintained by the system, so rewriting a definition does not erase when it changed or on what basis.
+
+### When it is read, and how it is used
+
+Each question starts by assembling this database's definitions and preferences plus the most recent unarchived messages and outcomes, and passes them to the model as `memory_context`. Alongside it the model gets a short set of rules:
+
+- the current turn's explicit instruction and clarification answers outrank memory;
+- preferences apply unless the current instruction or settings say otherwise;
+- memory upkeep never blocks SQL delivery, and nothing may be reported as saved before the persistence receipt exists.
+
+A missing date means the historical boundary is unknown — it is not another way of saying "valid forever".
+
+### Switching it on, and inspecting it
+
+Memory is off by default. While off, nothing is read or written; sessions, versions and debug evidence remain, only cross-session content stops accumulating. Turning it on writes the setting immediately (`memory.enabled`), needs no restart, and open sessions pick it up from their next request.
+
+From the command line:
+
+```bash
+coder memory show                          # every definition and preference for this database
+coder memory show --type preference        # preferences only
+coder memory show --type daily             # task summaries only
+coder memory show --as-of 2026-12-01            # definitions in effect on that date
+coder memory show --id <record id> --history     # every revision of one definition
+coder memory forget --id <record id>       # delete one record
+```
+
+SQLite holds the authoritative records; the Markdown files are a rendered view and can be rebuilt at any time.
+
 ## Project layout
 
 ```text
@@ -589,7 +625,7 @@ Version control covers `src/`, `web/src/`, `examples/` and the configuration tem
 
 ## Commands
 
-`scan`, `run`, `chat`, `resume` and `debug` require `--config coder.yaml` (or `CODER_CONFIG`) — database connection and model endpoint both come from it. The remaining commands (`status`, `history`, `restore`, `import`, `export`, `recover`, `memory`) may instead use `--workspace <dir>` pointing at an existing runtime directory.
+`scan`, `run`, `chat`, `resume`, `regenerate` and `debug` require `--config coder.yaml` (or `CODER_CONFIG`) — database connection and model endpoint both come from it. The remaining commands (`status`, `cancel`, `history`, `restore`, `import`, `export`, `recover`, `memory`) may instead use `--workspace <dir>` pointing at an existing runtime directory.
 
 | Command         | Purpose                                                           | Principal options                                                                                           |
 | --------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -597,6 +633,7 @@ Version control covers `src/`, `web/src/`, `examples/` and the configuration tem
 | `run`           | open a window or ask again                                        | `--window` (omit with `--request`), `--semantic`, `--mode`, `--coding-profile`, `--language`, `--format`    |
 | `chat`          | interactive multi-turn session in a terminal                      | `--window`, `--semantic`; requires a TTY                                                                    |
 | `resume`        | submit clarifications, review a plan, continue an interrupted run | `--request` (see `examples/resume.request.json`)                                                            |
+| `regenerate`    | start a window over from a clean state                            | `--window` (required), `--question` (defaults to the window's first question) or `--blank`, `--keep-memory`, `--request` |
 | `status`        | query run or session status                                       | `--run` / `--session`, `--events` (only with `--run`), `--after-sequence`                                   |
 | `cancel`        | cancel a running operation                                        | `--run`                                                                                                     |
 | `debug`         | execute SQL read-only                                             | `--sql-file` (needs `--semantic` to resolve the database) / `--session`, `--main` / `--range` / `--cte` / `--branch`, `--row-limit`, `--timeout-seconds` |
@@ -608,7 +645,7 @@ Version control covers `src/`, `web/src/`, `examples/` and the configuration tem
 | `memory show`   | inspect business memory                                           | `--database`, `--type`, `--query`, `--history`, `--as-of`                                                   |
 | `memory forget` | delete a single memory record                                     | `--id` / `--request`                                                                                        |
 
-Output is JSON by default (`chat` is plain text). With `--format jsonl`, `run` and `resume` write events line by line; the other commands that accept the flag print only the final result line.
+Output is JSON by default (`chat` is plain text). With `--format jsonl`, `run`, `resume`, `regenerate`, `scan`, `debug` and `recover` write events line by line; the other commands print only the final result.
 
 Exit codes: `0` success, `1` run failed, `2` invalid request, `3` awaiting human decision, `4` model or database error, `5` partial completion or I/O error, `130` cancelled.
 
@@ -631,7 +668,7 @@ When human intervention is required, `run.finished.status` is `pending` and the 
 - **Is plan mode mandatory?** No. Ordinary mode produces SQL directly; plan mode suits structurally complex work or cases where the definition must be confirmed first.
 - **How are multiple databases distinguished?** By `source_id`, which must equal the key under `databases`. A session binds to one of them at creation and does not switch across databases.
 - **How do I know the configuration is right?** In two steps: `coder scan` touches only the database, so passing it proves the database section; `coder run` then proves the model endpoint. The two failure modes never mask each other.
-- **What changes when I switch models?** Only the `llm` section: `provider`, `base_url`, `model` and `api_key`. Templates are in [Model endpoints](#model-endpoints-url-protocol-and-templates).
+- **What changes when I switch models?** Only the `llm` section: `provider`, `base_url`, `model` and `api_key`. Copy-paste blocks are in sections 2.1–2.9 of `examples/runtime.example.yaml`.
 - **Can credentials sit directly in the configuration?** That is the default (`password:` / `api_key:`): copy the template, fill it in, run. `coder.yaml` is excluded by `.gitignore`; if the file is shared with others, switch to `*_env` pointing at environment variables or `*_file` pointing at a separate file.
 
 <br />

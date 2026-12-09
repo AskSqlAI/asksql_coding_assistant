@@ -27,6 +27,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 import yaml
 import settings_store as settings
 from sql_coder.config import RuntimeConfig
+from sql_coder.errors import ContractError
 from sql_coder.runtime import CoderApplication
 from sql_coder.store import SessionRepository
 
@@ -268,6 +269,32 @@ class Bridge:
         return settings.test_database(entry, REPO_ROOT)
 
     # ── semantic files ───────────────────────────────────────────────────────
+    def memory_files(self):
+        """Every configured database with its two editable files; the editor switches between them."""
+        return [{"source_id": name, "dialect": self.config.databases[name].get("dialect"),
+                 "preferences": self.memory_read(name, "preferences"),
+                 "memory": self.memory_read(name, "memory")}
+                for name in self.config.databases]
+
+    def memory_read(self, source_id, kind):
+        try:
+            return self.app.memory.read_file(source_id, kind)
+        except ContractError as error:
+            raise settings.SettingsError(str(error), code="MEMORY_FILE_INVALID", status=404)
+
+    def memory_save(self, source_id, kind, payload):
+        body = payload or {}
+        text, version = body.get("text"), body.get("version")
+        if not isinstance(text, str):
+            raise settings.SettingsError("Send the file text", code="MEMORY_FILE_INVALID")
+        try:
+            return self.app.memory.save_file(source_id, kind, text, version)
+        except ContractError as error:
+            # A version mismatch is the only way two browser tabs can disagree; answer 409 so the
+            # editor reloads instead of silently overwriting the other tab's edit.
+            code = "MEMORY_FILE_STALE" if error.code == "MEMORY_FILE_STALE" else "MEMORY_FILE_INVALID"
+            raise settings.SettingsError(str(error), code=code, status=409 if code == "MEMORY_FILE_STALE" else 400)
+
     def semantic_files(self):
         """Only files that belong to a configured connection.
 
@@ -434,6 +461,7 @@ class Bridge:
             "created_at": window["created_at"],
             "updated_at": self.updated_at(window, session, repository),
             "steps": self.steps(session),
+            "memory": self.app.memory.status(window_id),
         }
 
     def updated_at(self, window, session, repository):
@@ -643,6 +671,14 @@ class Bridge:
                 "result": evidence}
 
     # ── runs ──────────────────────────────────────────────────────────────────
+    def answer_memory(self, window_id, body):
+        """Store the answer to a memory question without starting a new conversation turn."""
+        detail = self.detail(window_id)
+        texts = body.get("texts") or ([body["text"]] if body.get("text") else [])
+        from sql_coder.model import ModelClient
+        result = self.app.memory.answer(detail["id"], texts, lambda: ModelClient(self.config))
+        return {"ok": True, **result}
+
     def stream(self, window_id, body, write):
         window = self.window(window_id)
         session = self.app.workspace.get("session", window["session_id"])
@@ -724,6 +760,7 @@ class Bridge:
                "pending": checkpoint, "phase": self.phase(session, checkpoint),
                "status": response.get("status"),
                "sql_version": response.get("sql_version"),
+               "memory": self.app.memory.status(session["window_id"]),
                "error": response.get("error", ""), "error_code": response.get("error_code", "")})
 
     def persist_options(self, session, body):
@@ -788,6 +825,10 @@ class Bridge:
         if kind == "message.end":
             return {**base, "type": "message.end", "message_id": payload["message_id"],
                     "artifact": payload.get("artifact"), "temporary": bool(payload.get("temporary"))}
+        if kind == "message.questions":
+            return {**base, "type": "message.questions", "message_id": payload["message_id"],
+                    "questions": payload.get("questions") or [],
+                    "options": payload.get("options") or []}
         if kind == "message.work_record":
             record = payload.get("work_record") or {}
             return {**base, "type": "message.artifact", "message_id": payload["message_id"],
@@ -809,6 +850,10 @@ class Bridge:
                     "tool_name": payload.get("tool_name", "")}
         if kind == "tool.finished":
             return None
+        if kind == "memory.updated":
+            # Archiving is dispatched after the receipt, so this is the only live signal the page
+            # gets that memory work has actually started (or finished) rather than just waiting.
+            return {**base, "type": "memory.status", "status": payload.get("status", "")}
         if kind == "run.started":
             return {**base, "type": "run.started", "mode": session.get("mode", "ordinary"),
                     "coding_profile": session.get("coding_profile", "general"),
@@ -840,11 +885,29 @@ def make_handler(bridge, dist):
         def log_message(self, fmt, *args):
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
+        def read_body(self):
+            """Take the request body off the socket once, whatever the route does with it.
+
+            BaseHTTPRequestHandler speaks keep-alive: a route that answers without reading the
+            4-byte `{}` the page posts left those bytes at the head of the next request line, which
+            the server reported as `Unsupported method ('{}POST')`. Draining here fixes that, but
+            the bytes still belong to this request — every handler reads them back from `_body`.
+            """
+            remaining = int(self.headers.get("Content-Length") or 0)
+            chunks = []
+            while remaining > 0:
+                block = self.rfile.read(min(65536, remaining))
+                if not block:
+                    self.close_connection = True
+                    break
+                chunks.append(block)
+                remaining -= len(block)
+            self._body = b"".join(chunks)
+
         def body(self):
-            length = int(self.headers.get("Content-Length") or 0)
-            if not length:
-                return {}
-            return json.loads(self.rfile.read(length).decode("utf-8"))
+            data = getattr(self, "_body", b"").decode("utf-8")
+            # An empty body is an absent body: several calls post {} and nothing else.
+            return json.loads(data) if data.strip() else {}
 
         def send_json(self, payload, status=200):
             data = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
@@ -855,6 +918,7 @@ def make_handler(bridge, dist):
             self.wfile.write(data)
 
         def route(self, method):
+            self.read_body()
             parsed = urlparse(self.path)
             # Workspace ids arrive percent-encoded (spaces, non-ASCII names); decode before matching.
             path = unquote(parsed.path)
@@ -873,6 +937,15 @@ def make_handler(bridge, dist):
                         return self.send_json(bridge.save_settings(self.body()))
                     if rest == ["test"] and method == "POST":
                         return self.send_json(bridge.test_llm(self.body()))
+                    return self.send_json({"error": "not found", "path": path}, 404)
+                if parts[:2] == ["sql_coder", "memory"] and parts[2:3] == ["files"]:
+                    rest = parts[3:]
+                    if not rest and method == "GET":
+                        return self.send_json(bridge.memory_files())
+                    if len(rest) == 2 and method == "GET":
+                        return self.send_json(bridge.memory_read(rest[0], rest[1]))
+                    if len(rest) == 2 and method == "PUT":
+                        return self.send_json(bridge.memory_save(rest[0], rest[1], self.body()))
                     return self.send_json({"error": "not found", "path": path}, 404)
                 if parts[:2] == ["sql_coder", "connections"]:
                     rest = parts[2:]
@@ -918,6 +991,9 @@ def make_handler(bridge, dist):
                         return self.send_json(bridge.detail(window_id))
                     if not rest and method == "DELETE":
                         return self.send_json(bridge.delete(window_id))
+                    if rest == ["memory", "answer"] and method == "POST":
+                        body = self.body()
+                        return self.send_json(bridge.answer_memory(window_id, body))
                     if rest == ["sql"] and method == "PUT":
                         return self.send_json(bridge.save_sql(window_id, self.body()))
                     if rest == ["revisions"] and method == "GET":
