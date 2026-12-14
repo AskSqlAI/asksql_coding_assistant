@@ -3,12 +3,12 @@
 Sampling decisions and preview defaults follow the source reader. Network and
 driver failures propagate. Query transport is shared with the standalone runtime.
 """
-import sqlite3
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import URL
 from sqlalchemy.pool import NullPool
 from ..database import DatabaseAdapter
 from ..errors import ContractError
+from ..sqlite_utils import sqlite_connect
 
 
 class DatabaseReader:
@@ -40,7 +40,7 @@ class DatabaseReader:
         if self.db_type == "sqlite":
             path = self.config.path(db["path"])
             return create_engine("sqlite+pysqlite://", poolclass=NullPool,
-                creator=lambda: sqlite3.connect(path.as_uri()+"?mode=ro", uri=True))
+                creator=lambda: sqlite_connect(path.as_uri()+"?mode=ro", uri=True))
         if self.db_type == "mysql":
             return create_engine("mysql+pymysql://",poolclass=NullPool,creator=self.adapter.mysql_connect)
         url = URL.create("postgresql+psycopg2", username=db["username"],
