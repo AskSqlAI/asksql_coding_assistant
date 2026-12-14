@@ -6,6 +6,7 @@ import sqlglot
 from sqlglot import exp
 from .errors import ContractError, DatabaseError
 from .serialization import json_default
+from .sqlite_utils import sqlite_connect
 
 
 def readonly_query(sql, dialect):
@@ -64,8 +65,8 @@ class DatabaseAdapter:
         timeout = timeout or self.values.get("statement_timeout_seconds", 30)
         if self.dialect == "sqlite":
             path = self.config.path(self.values["path"])
-            connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True,
-                                         timeout=self.values.get("connect_timeout_seconds", 10))
+            connection = sqlite_connect(path.as_uri() + "?mode=ro", uri=True,
+                                        timeout=self.values.get("connect_timeout_seconds", 10))
             connection.execute("PRAGMA query_only=ON")
             deadline = time.monotonic() + timeout
             connection.set_progress_handler(lambda: int(time.monotonic() >= deadline or

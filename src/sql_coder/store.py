@@ -12,6 +12,7 @@ import yaml
 from filelock import FileLock
 from .errors import ContractError
 from .serialization import json_default
+from .sqlite_utils import sqlite_connect
 from .core.sql_coder_history import build_change_metadata, sql_version, change_version
 
 
@@ -114,7 +115,7 @@ class Workspace:
     @contextmanager
     def transaction(self):
         with self._mutex:
-            db = sqlite3.connect(self.path, timeout=5)
+            db = sqlite_connect(self.path, timeout=5)
             try:
                 with db:
                     yield db

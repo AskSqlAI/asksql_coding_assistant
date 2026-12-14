@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node build.mjs",
     "preview": "vite preview",
     "bridge": "python server/bridge.py --config ../runtime.private.yaml --port 8777"
   },

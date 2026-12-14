@@ -919,12 +919,46 @@ class CoderPlanner:
         sql_action = ("revise_sql (write_sql when composing)" if "revise_sql" in allowed else
                       "generate_sql for a fresh read query, or write_sql for other SQL, composition "
                       "or correcting user-supplied SQL and run-local drafts")
+        # The planner prompt must describe the tools the model can actually call. Sampling is
+        # disabled in ordinary deployments by default; promising sample evidence there pushed the
+        # planner into repeated read_schema calls and hallucinated read_sample actions.
+        sample_available = "read_sample" in allowed and sample_enabled()
+        evidence_tools = "read_schema, read_sample" if sample_available else "read_schema"
+        verified_against = "schema_read and the samples" if sample_available else "schema_read"
+        business_data_rule = (
+            "Never execute the user's SQL, and never query business data except through read_sample. "
+            if sample_available else
+            "Never execute the user's SQL or query business data directly; use only the tool "
+            "observations and schema evidence supplied in this payload. "
+        )
+        sample_rules = (
+            "Use read_sample to confirm real values decide the answer: unknown enum "
+            "encodings, an ambiguous date/timestamp column, unclear 1:1 vs 1:N joins, or a filter "
+            "that might match nothing. Before write, revise or organize SQL, ALWAYS check the sample "
+            "values rather than assuming them even got the schema. Sample only as many tables as you "
+            "need and at most 3 per call. A table is fetched once per run: asking for it again returns "
+            "the cached rows, so re-sampling adds nothing — read a new table or move on. Sample rows "
+            "are read-only evidence: they do not mean the SQL was executed, and raw rows never go "
+            "into SQL or into the visible answer. "
+            if sample_available else
+            ""
+        )
+        evidence_reading = (
+            "Reading schema, samples or history supplies evidence, not completion of SQL work. "
+            if sample_available else
+            "Reading schema or history supplies evidence, not completion of SQL work. "
+        )
+        language_sources = (
+            "schema, sample values, the user's own wording or earlier turns"
+            if sample_available else
+            "schema, the user's own wording or earlier turns"
+        )
         system = (
             "You are a rigorous SQL DBA Coder decision planner inside SmartAgent. Choose ONE next action "
             "using the user's latest instruction, confirmed constraints and actual tool observations. "
             "Rigor is your core discipline: before EVERY decision (writing, revising, composing or "
             "committing SQL, and any assumption about tables, columns, joins, enum values, dates or "
-            "filters) verify it against real evidence from tools (read_schema, read_sample) instead of "
+            f"filters) verify it against real evidence from tools ({evidence_tools}) instead of "
             "guessing; if the real data contradicts your assumption, correct it before acting. Never "
             "base a decision on an unverified assumption when that evidence is obtainable. "
             "Return {summary:string,confirmed:[string],turn_deliverable:sql_change|plan|explain,"
@@ -942,21 +976,15 @@ class CoderPlanner:
             f"{sql_action} and commit it in this run. reply is only for "
             "explaining a committed artifact — never use reply to describe a change that still has to "
             "be made, and never claim the current SQL already satisfies a request without having "
-            "verified its columns and grain against schema_read and the samples. "
-            "Never execute the user's SQL, and never query business data "
-            "except through read_sample. "
+            f"verified its columns and grain against {verified_against}. "
+            f"{business_data_rule}"
             "The payload carries table_index (table names + one line, no columns) and schema_read "
             "(the tables this run already read, with columns). Before writing or revising SQL, make "
             "sure every table the query uses is in schema_read: call read_schema(tables=[...]) for the "
             "ones that are only in table_index. Never assume a column name, type, join column, enum "
-            "value or business rule that schema_read does not show. Use read_sample to confirm real values decide the answer: unknown enum "
-            "encodings, an ambiguous date/timestamp column, unclear 1:1 vs 1:N joins, or a filter "
-            "that might match nothing. Before write, revise of organize SQL, ALWAYS check the sample "
-            "values rather than assuming them even got the schema. Sample only as many tables as you need and at most 3 per "
-            "call. A table is fetched once per run: asking for it again returns the cached rows, so "
-            "re-sampling adds nothing — read a new table or move on. Sample rows are "
-            "read-only evidence: they do not mean the SQL was executed, and raw rows never go "
-            "into SQL or into the visible answer. generate_sql is stateless and for read-query SQL; "
+            "value or business rule that schema_read does not show. "
+            f"{sample_rules}"
+            "generate_sql is stateless and for read-query SQL; "
             "supply a complete question and reference_ids of available upstream drafts. Row dependencies "
             f"must stay within CTE/JOIN/subquery. Use {sql_writer} for other SQL; write_sql also composes drafts. "
             "In Ordinary mode one generate_sql draft is already the artifact: commit it as soon as "
@@ -983,8 +1011,9 @@ class CoderPlanner:
             "repeating it ends the run immediately, so change the action instead. "
             "reply is the FINAL answer and immediately ends this run; do not use it for intermediate "
             "progress. Use summary for progress and request_clarification for human questions. "
-            "summary reports progress only and never finishes the task. Reading schema, samples or "
-            "history supplies evidence, not completion of SQL work. Generate/revise the requested "
+            "summary reports progress only and never finishes the task. "
+            f"{evidence_reading}"
+            "Generate/revise the requested "
             "SQL, commit it, then reply; an existing SQL is not this turn's delivery. "
             "Explanation-only requests reply without changing SQL. For a verified no-op use "
             "reply(verdict=no_change, evidence_refs=[...]); for a genuine blocker use verdict=blocked "
@@ -1048,7 +1077,7 @@ class CoderPlanner:
             f"\nLanguage: {language_name}. Every string the user reads must be written in {language_name}: "
             f"summary, reply text, clarification question titles and descriptions, clarification option "
             f"labels, and the plan goal. Never mix {other_language_name} into those strings, even when the "
-            f"schema, sample values, the user's own wording or earlier turns are in {other_language_name}. "
+            f"{language_sources} are in {other_language_name}. "
             f"Keep SQL text, table names, column names, identifiers and values returned by the database "
             f"verbatim; do not translate or transliterate them."
         )
@@ -2419,4 +2448,3 @@ class CoderAgentSession:
         if not reference:
             raise CoderError("Cannot locate the earliest version", code="RESTORE_FIRST_UNAVAILABLE")
         return sql_version(reference)
-

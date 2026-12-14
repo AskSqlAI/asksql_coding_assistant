@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from sql_coder.providers import (canonical_provider, infer_provider, provider_options,
                                  resolve_base_url)
+from sql_coder.sqlite_utils import sqlite_connect
 
 DIALECTS = ("mysql", "postgresql", "sqlite", "mssql")
 DRIVERS = {"mysql": "pymysql", "postgresql": "psycopg2", "sqlite": "sqlite3", "mssql": "pyodbc"}
@@ -266,8 +267,7 @@ def test_database(entry, base):
                 connect_timeout=entry.get("connect_timeout_seconds", 10))
             query = "SELECT version()"
         elif dialect == "sqlite":
-            import sqlite3
-            connection = sqlite3.connect(str(config.path(entry["path"])))
+            connection = sqlite_connect(str(config.path(entry["path"])))
             query = "SELECT sqlite_version()"
         else:
             raise SettingsError("Unsupported database dialect", code="INVALID_DIALECT")
